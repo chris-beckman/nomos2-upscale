@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nomos2-upscaler"
+version = "0.1.0"
+description = "CLI video upscaler using Nomos2 (spandrel) with ROCm-friendly defaults"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "nomos2-upscaler contributors" }]
+dependencies = [
+    "numpy>=1.24",
+    "torch>=2.2",
+    "typer>=0.12",
+    "rich>=13.7",
+    "huggingface_hub>=0.23",
+    "spandrel>=0.4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-cov>=4.0", "ruff>=0.4"]
+
+[project.scripts]
+nomos2-upscale = "nomos2_upscaler.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/cdbeckman/video-upscaler"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+markers = [
+    "gpu: needs GPU and model weights",
+    "slow: long integration",
+]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

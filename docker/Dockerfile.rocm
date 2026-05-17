@@ -1,0 +1,32 @@
+# ROCm 6.2 user-space; host AMDGPU driver must support this ROCm generation.
+# See https://rocm.docs.amd.com/
+FROM rocm/dev-ubuntu-22.04:6.2
+
+# Jammy's apt ffmpeg is 4.4.x; nomos2-upscaler requires ffmpeg 5+. Static build in /usr/local/bin wins on PATH.
+ARG FFMPEG_STATIC_URL=https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        python3 \
+        python3-pip \
+        python3-venv \
+    && curl -fsSL -o /tmp/ff.tar.xz "${FFMPEG_STATIC_URL}" \
+    && tar -xJf /tmp/ff.tar.xz -C /tmp \
+    && FDIR=$(find /tmp -maxdepth 1 -type d -name 'ffmpeg-*-amd64-static' | head -1) \
+    && install -m0755 "${FDIR}/ffmpeg" "${FDIR}/ffprobe" /usr/local/bin/ \
+    && rm -rf /tmp/ff.tar.xz "${FDIR}" \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY pyproject.toml README.md /app/
+COPY src /app/src
+
+RUN pip3 install --no-cache-dir --upgrade pip \
+    && pip3 install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/rocm6.2 \
+    && pip3 install --no-cache-dir .
+
+ENV HF_HOME=/root/.cache/huggingface
+
+ENTRYPOINT ["nomos2-upscale"]

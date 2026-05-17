@@ -1,0 +1,17 @@
+services:
+  nomos2-upscale:
+    image: ${NOMOS2_IMAGE:-nomos2-upscaler:rocm}
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.rocm
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - video
+      - render
+    ipc: host
+    stdin_open: true
+    tty: true
+    volumes:
+      - ${HF_HOME:-${HOME}/.cache/huggingface}:/root/.cache/huggingface
