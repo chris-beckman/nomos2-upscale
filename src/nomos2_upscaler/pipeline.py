@@ -41,17 +41,45 @@ CAP_HEIGHT = {"1080": 1080, "1440": 1440, "4k": 2160}
 DEFAULT_LR_TILE_SIZE = 896
 
 SCENE_CUT_DEFAULT = 0.12
-TEMPORAL_BLEND_DEFAULT = 0.1
+# Slightly higher blend softens motion edges without disabling temporal stability.
+TEMPORAL_BLEND_DEFAULT = 0.14
 RESIZE_MODE_DEFAULT: ResizeMode = "area"
 
+# Edge recovery on LR frames after FBCNN (before 4× SR); post-SR detail is off by default.
+RESTORE_DETAIL_SCALE = 0.55
 
-def _source_cleanup_vf(*, deband: bool, deblock: bool) -> str:
-    """Optional decode filters for heavily compressed sources (before rgb24)."""
+
+CleanupLevel = Literal["off", "light", "full"]
+
+
+def _resolve_cleanup_levels(
+    *,
+    restore_on: bool,
+    deband: bool,
+    deblock: bool,
+    clean_source: bool,
+) -> tuple[CleanupLevel, CleanupLevel]:
+    """Return (deband_level, deblock_level) for decode vf."""
+    if clean_source:
+        return "full", "full"
+    deband_lvl: CleanupLevel = "full" if deband else "off"
+    deblock_lvl: CleanupLevel = "full" if deblock else "off"
+    if restore_on and deband_lvl == "off" and deblock_lvl == "off":
+        return "light", "light"
+    return deband_lvl, deblock_lvl
+
+
+def _source_cleanup_vf(*, deband: CleanupLevel, deblock: CleanupLevel) -> str:
+    """Decode filters for compressed sources (before rgb24)."""
     parts: list[str] = []
-    if deblock:
-        parts.append("deblock=filter=weak:block=4")
-    if deband:
-        parts.append("gradfun=strength=0.9:radius=12")
+    if deblock != "off":
+        block = 5 if deblock == "light" else 6
+        parts.append(f"deblock=filter=weak:block={block}")
+    if deband != "off":
+        if deband == "light":
+            parts.append("gradfun=strength=0.90:radius=12")
+        else:
+            parts.append("gradfun=strength=1.0:radius=14")
     if not parts:
         return ""
     return "," + ",".join(parts)
@@ -61,21 +89,21 @@ def _build_decode_vf(
     fps_str: str,
     *,
     use_zscale: bool,
-    deband: bool,
-    deblock: bool,
+    deband: CleanupLevel,
+    deblock: CleanupLevel,
 ) -> str:
     fps_seg = f",fps={fps_str}"
-    cleanup = _source_cleanup_vf(deband=deband, deblock=deblock)
+    cleanup_seg = _source_cleanup_vf(deband=deband, deblock=deblock)
     # yuv420p step lets deblock/gradfun run on luma before SR (source artifact cleanup).
     if use_zscale:
         return (
             "zscale=matrixin=bt709:primariesin=bt709:transferin=bt709:rangein=tv:"
             "matrix=bt709:primaries=bt709:transfer=bt709:range=pc,format=yuv420p"
-            + cleanup
+            + cleanup_seg
             + ",format=rgb24"
             + fps_seg
         )
-    mid = f"scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=yuv420p{cleanup},format=rgb24"
+    mid = f"scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=yuv420p{cleanup_seg},format=rgb24"
     return f"{mid}{fps_seg}"
 
 
@@ -260,7 +288,7 @@ class UpscaleConfig:
         temporal_blend: float = TEMPORAL_BLEND_DEFAULT,
         scene_cut_threshold: float = SCENE_CUT_DEFAULT,
         benchmark_frames: int | None = None,
-        detail_enhance: bool = True,
+        detail_enhance: bool = False,
         x265_params: str | None = None,
         restore: RestoreMode = "fbcnn",
         restore_model_path: Path | None = None,
@@ -291,6 +319,7 @@ class UpscaleConfig:
         self.legacy_709_decode = legacy_709_decode
         self.deband = deband or clean_source
         self.deblock = deblock or clean_source
+        self.clean_source = clean_source
         self.eight_bit_encode = eight_bit_encode
         self.no_temporal_blend = no_temporal_blend
         self.temporal = temporal
@@ -339,11 +368,17 @@ def run_upscale(
     gop_args = build_ffmpeg_video_encoder_args(vset, fps_num, fps_den)
 
     use_zscale = (not cfg.legacy_709_decode) and probe_zscale_available(cfg.ffmpeg)
+    deband_lvl, deblock_lvl = _resolve_cleanup_levels(
+        restore_on=cfg.restore != "off",
+        deband=cfg.deband,
+        deblock=cfg.deblock,
+        clean_source=cfg.clean_source,
+    )
     decode_vf = _build_decode_vf(
         fps_str,
         use_zscale=use_zscale,
-        deband=cfg.deband,
-        deblock=cfg.deblock,
+        deband=deband_lvl,
+        deblock=deblock_lvl,
     )
     ten_bit = vset.codec == "libx265" and not cfg.eight_bit_encode
     enc_pix = _encode_pixel_format(vset.codec, ten_bit=ten_bit)
@@ -425,10 +460,11 @@ def run_upscale(
             console.print("Pre-restore: off")
         console.print(f"Output: {cfg.output_path} (raw {out_w}x{out_h}, {vset.codec} CRF {vset.crf}, {enc_pix})")
         xp_note = vset.x265_params if vset.codec == "libx265" else None
+        cleanup_note = ""
+        if deband_lvl != "off" or deblock_lvl != "off":
+            cleanup_note = f" cleanup(deband={deband_lvl},deblock={deblock_lvl})"
         console.print(
-            f"Decode: {'zscale' if use_zscale else 'scale'} 709 TV→PC"
-            f"{' + deblock' if cfg.deblock else ''}"
-            f"{' + gradfun deband' if cfg.deband else ''} | "
+            f"Decode: {'zscale' if use_zscale else 'scale'} 709 TV→PC{cleanup_note} | "
             f"Temporal: {tmode} (blend {cfg.temporal_blend:g}, scene gate {cfg.scene_cut_threshold:g}) | "
             f"Detail: {'on' if cfg.detail_enhance else 'off'}"
         )
@@ -441,6 +477,20 @@ def run_upscale(
     try:
         device = _pick_device(cfg.device)
         dtype = _pick_dtype(device, fp16=cfg.fp16, bf16=cfg.bf16, force_fp32=cfg.force_fp32)
+        if device.type != "cuda":
+            console.print(
+                "[bold red]WARNING:[/bold red] Running on CPU — expect ~10–50× slower than GPU. "
+                "Use ROCm/CUDA PyTorch and pass [bold]--device cuda[/bold] (Docker: "
+                "./scripts/docker-upscale.sh with /dev/kfd and /dev/dri)."
+            )
+        else:
+            name = torch.cuda.get_device_name(0) if torch.cuda.device_count() else "cuda"
+            console.print(f"Inference: {device} ({dtype}) | SR preset: {cfg.preset} | restore: {cfg.restore}")
+            if cfg.restore != "off":
+                console.print(
+                    "[dim]FBCNN + SR both resident on GPU — tight VRAM may force small tiles. "
+                    "Try --preset mosr, --restore off, or a lower --resolution cap if pace is very slow.[/dim]"
+                )
         model = load_sr_model(
             model_file,
             device=device,
@@ -605,6 +655,13 @@ def run_upscale(
                             overlap_lr=cfg.tile_pad,
                             device=device,
                         ).clamp(0.0, 1.0)
+                        t = apply_detail_enhance(
+                            t,
+                            enabled=True,
+                            strength_scale=RESTORE_DETAIL_SCALE,
+                        )
+                        if device.type == "cuda":
+                            torch.cuda.empty_cache()
                     curr_lr = t
                     hr = upscale_with_oom_retry(
                         sr_forward,
@@ -655,6 +712,24 @@ def run_upscale(
                         highlight=False,
                         markup=False,
                     )
+                if count == 10 and frame_wall_s:
+                    avg10 = sum(frame_wall_s) / len(frame_wall_s)
+                    proj_h = avg10 * est_frames / 3600.0
+                    console.print(
+                        f"Pace after {count} frames: {avg10:.2f}s/frame "
+                        f"(~{proj_h:.1f}h total at this rate for {est_frames} frames)",
+                        highlight=False,
+                    )
+                    if avg10 > 1.5 and device.type == "cuda":
+                        console.print(
+                            "[yellow]Pace is very slow — common causes: DAT + FBCNN on limited VRAM "
+                            "(many tiles/frame), or source resolution very high. "
+                            "Try --preset mosr and/or --restore off to approach prior runtimes.[/yellow]"
+                        )
+                    elif avg10 > 0.5 and device.type != "cuda":
+                        console.print(
+                            "[yellow]CPU inference — install GPU PyTorch or use docker-upscale.sh on ROCm.[/yellow]"
+                        )
 
         enc_proc.stdin.close()
         dec_proc.wait()

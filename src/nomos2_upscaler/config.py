@@ -11,7 +11,7 @@ class HfPreset:
     filename: str
 
 
-# CLI default preset is mosr; dat is the heavier alternative. mosr uses .pth for smaller CI pulls.
+# CLI default preset is mosr (VRAM/speed); dat is heavier and much slower on many GPUs.
 PRESETS: dict[str, HfPreset] = {
     "dat": HfPreset("Phips/4xNomos2_hq_dat2", "4xNomos2_hq_dat2.safetensors"),
     "mosr": HfPreset("Phips/4xNomos2_hq_mosr", "4xNomos2_hq_mosr.pth"),

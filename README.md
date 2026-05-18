@@ -6,16 +6,16 @@ CLI **per-frame** video super-resolution using **Nomos2**-class checkpoints ([Mo
 
 With only **`INPUT`** and **`--resolution`**, the tool applies a **quality-first** path (still **no** face/beauty filters, no unsharp chains):
 
-- **Pre-restore (default on):** **[FBCNN](https://github.com/jiaxi-jiang/FBCNN)** 1× JPEG/compression artifact cleanup via [spandrel](https://github.com/chaiNNer-org/spandrel) **before** Nomos2 SR (~280MB weights, downloaded on first run). Use **`--restore off`** or **`--no-restore`** for clean ProRes/Blu-ray masters (faster, single model). Expert: **`--restore-model-path`**.
-- **SR model:** **`--preset mosr`** by default (faster than DAT for most GPUs). Use **`--preset dat`** when you want the heavier DAT2 checkpoint.
+- **Pre-restore (default on):** **[FBCNN](https://github.com/jiaxi-jiang/FBCNN)** 1× JPEG/compression artifact cleanup via [spandrel](https://github.com/chaiNNer-org/spandrel) **before** Nomos2 SR (~280MB weights, downloaded on first run), plus **light** FFmpeg deband/deblock on decode and a **stronger** pre-SR detail pass (before 4×). Use **`--restore off`** or **`--no-restore`** for clean ProRes/Blu-ray masters (faster, single model). Expert: **`--restore-model-path`**.
+- **SR model:** **`--preset mosr`** by default (speed/VRAM-friendly). Use **`--preset dat`** for heavier DAT2 (often **several× slower**, especially with FBCNN on the same GPU).
 - **SR inference:** **`bf16` on GPU** when PyTorch reports bf16 is supported; **`float32`** on CPU or when bf16 is unavailable. Use **`--fp32`** on GPU to force full precision (slower, maximum numerical safety). **`--fp16`** / **`--bf16`** still override explicitly.
 - **SR tiling:** default **`--tile-size 896`** LR (fewer forwards per frame when tiling kicks in); tune down if you hit VRAM limits (OOM retry still halves tiles).
 - **Encode ladder:** **`--quality balanced`** by default (`slow` x265 preset vs `veryslow` for `archive`). Use **`--quality archive`** for a slower final pass, or **`fast`** for quicker drafts.
 - **Decode:** **`zscale`** for Rec.709 **limited → full** RGB when your FFmpeg build includes `zscale`; otherwise the legacy **`scale`** graph. **`--legacy-709-decode`** forces `scale`.
 - **Geometry:** **area**-style downsizing when capping height or fitting exact output dimensions (avoids stacked bilinear softening).
 - **HEVC:** **`yuv420p10le`** when encoding with **`libx265`** (unless **`--eight-bit-encode`**). Improves banding vs 8-bit; some players/hardware may not decode 10-bit HEVC—use **`--eight-bit-encode`** or **`--compat-h264`** if needed.
-- **Temporal:** Default **`--temporal unified`**: scene-cut gating, optional LR-shift–warped prior HR, and motion/confidence gating so strong motion pulls less from the past than a plain blend. **`--temporal fast`** is a cheap path (simple lerp, no warp). **`--temporal off`** disables fusion after SR. Tune strength with **`--temporal-blend`** (0–1) and **`--scene-cut-threshold`**. **`--no-temporal-blend`** is **deprecated** (same as **`--temporal off`**). Slight **ghosting** can still happen on fast motion; that is the tradeoff.
-- **Detail recovery (default on):** After resize and before encode, a **luma-only** edge-gated high-pass boosts fine structure where local contrast is high (hue-stable ratio, no chroma sharpen). Flats and smooth midtones stay mostly untouched; use **`--detail off`** if you see halos or gritty skin.
+- **Temporal:** Default **`--temporal unified`** with **`--temporal-blend 0.14`**: scene-cut gating, optional LR-shift–warped prior HR, and motion/confidence gating so strong motion pulls less from the past than a plain blend. **`--temporal fast`** is a cheap path (simple lerp, no warp). **`--temporal off`** disables fusion after SR. Tune strength with **`--temporal-blend`** (0–1) and **`--scene-cut-threshold`**. **`--no-temporal-blend`** is **deprecated** (same as **`--temporal off`**). Slight **ghosting** can still happen on fast motion; that is the tradeoff.
+- **Post-SR detail (default off):** A **luma-only** edge-gated pass after resize is **off** by default so the look stays natural; restoration comes from FBCNN + pre-SR detail + DAT. Use **`--detail on`** if you want extra edge bite (halos possible on skin/gradients).
 
 ## Quickstart
 
@@ -83,13 +83,14 @@ Upscale **amplifies** artifacts already in the input. SR cannot recreate detail 
 
 | Goal | Flag |
 |------|------|
-| **Default** (web rips, blocky H.264) | *(nothing)* — FBCNN + MoSR |
+| **Default** (web rips, blocky H.264) | *(nothing)* — FBCNN + light decode cleanup + MoSR + pre-SR detail |
 | **Clean master** (no pre-restore) | **`--restore off`** or **`--no-restore`** |
-| **Maximum** stack | **`--profile compressed`** → DAT + **`--clean-source`** (FFmpeg deband/deblock on top of FBCNN) |
+| **Heavier SR** (slower) | **`--preset dat`** |
+| **Maximum** stack | **`--profile compressed`** → DAT + **`--clean-source`** |
 | Extra gradient **banding** | **`--deband`** or **`--clean-source`** |
 | Extra **block** edges | **`--deblock`** |
 
-**Tradeoffs:** Default runs use **two** neural models (slower, more VRAM). First run downloads both MoSR/DAT and FBCNN weights.
+**Tradeoffs:** Default runs use **two** neural models (MoSR + FBCNN). Both stay on GPU; limited VRAM can force **many tiles per frame** and very long runtimes—see [Performance](#performance). First run downloads MoSR and FBCNN weights.
 
 **A/B on a blocky clip:** default vs **`--restore off`**; add **`--profile compressed`** if you still see blocks.
 
@@ -140,12 +141,12 @@ Requires **ffmpeg ≥ 5** on `PATH` (or pass `--ffmpeg` / `--ffprobe`).
 | `--restore` | `fbcnn` (default) or `off` — FBCNN pre-SR artifact cleanup |
 | `--no-restore` | Same as `--restore off` |
 | `--restore-model-path` | Custom spandrel Restoration 1× weights |
-| `--profile compressed` | DAT + `--clean-source` (max compressed-source stack) |
+| `--profile compressed` | `--clean-source` (full deband/deblock on top of default stack) |
 | `--eight-bit-encode` | Force 8-bit `yuv420p` (no 10-bit HEVC) |
 | `--temporal` | `unified` (default), `fast`, or `off` — temporal fusion after SR |
 | `--temporal-blend` | Blend strength 0–1 when temporal is `unified` or `fast` |
 | `--scene-cut-threshold` | Skip temporal fusion when mean abs HR delta exceeds this |
-| `--detail` | `on` (default) or `off` — mild edge-gated detail recovery |
+| `--detail` | `off` (default) or `on` — post-SR edge-gated detail (sharper) |
 | `--no-detail-enhance` | Same as `--detail off` |
 | `--x265-params` | Override libx265 `-x265-params`; `""` disables ladder tuning |
 | `--no-temporal-blend` | **[Deprecated]** use `--temporal off` |
@@ -161,9 +162,13 @@ Requires **ffmpeg ≥ 5** on `PATH` (or pass `--ffmpeg` / `--ffprobe`).
 | `--benchmark-frames N` | Log each of the first **N** frames’ wall seconds on stderr (after `cuda` synchronize when on GPU) |
 | `--ffmpeg`, `--ffprobe` | Binary paths |
 
-**Progress:** the bar shows **M/N**, a rolling ETA (**after ~5 frames** or fewer on very short clips), and **seconds/frame** from recent wall times—so the first frame’s ROCm warmup does not dominate the ETA like Rich’s default time-remaining column.
+**Progress:** the bar shows **M/N**, a rolling ETA (**after ~5 frames** or fewer on very short clips), and **seconds/frame** from recent wall times—so the first frame’s ROCm warmup does not dominate the ETA like Rich’s default time-remaining column. After **10 frames** the CLI prints a **projected total hours** line; if pace is extreme, it warns about VRAM tiling or CPU fallback.
 
 Run `nomos2-upscale --help` for Typer’s full option list.
+
+### Performance
+
+If ETA jumps to **many tens of hours** for a clip that used to finish in a few hours, check the startup line **`Inference: cuda:0`** (not CPU). Default **FBCNN + MoSR** keeps two models on GPU; **`--preset dat`** adds a much heavier SR net and can multiply runtime on the same hardware. **`--restore off`** drops FBCNN and often helps VRAM so SR can use **fewer/larger tiles**. For a quick sanity check: `--benchmark-frames 10` and read `wall_s` per frame.
 
 ### Performance runbook (GPU host)
 
@@ -209,12 +214,13 @@ This stack stays **per-frame SR** (no learned VSR). To steer look and compressio
 
 | Goal | Knobs to try |
 |------|----------------|
-| Sharper fine structure | `--preset dat` (heavier than MoSR) |
+| Sharper fine structure / edges | `--detail on` |
+| Faster run (softer SR) | `--preset mosr` |
 | Clean master, faster run | `--restore off` |
-| Blocky web / streaming source | default FBCNN, or `--profile compressed` |
+| Blocky web / streaming source | default FBCNN + MoSR, or `--profile compressed` (DAT + full cleanup) |
 | Rare numerical mush on textures | `--fp32` once on GPU |
 | Motion smear / double edges | `--temporal fast` or `--temporal off`; lower `--temporal-blend` |
-| Ringing on edges after detail pass | `--detail off` |
+| Too soft / flat | `--detail on`; lower `--temporal-blend` |
 | Smaller files at similar quality | Raise `--crf` slightly; visually compare |
 | Fewer encode artifacts at same size | Lower `--crf` or `--quality archive` |
 | Encoder-only polish | `--encoder-preset slower` at fixed `--crf` |

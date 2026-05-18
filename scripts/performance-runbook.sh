@@ -29,7 +29,7 @@ case "$cmd" in
     echo "    # or: nvidia-smi -l 1"
     ;;
   ab-timing)
-    echo "== A/B templates (defaults: preset mosr, bf16 on GPU when supported, tile 896)"
+    echo "== A/B templates (defaults: preset dat, detail off, bf16 on GPU when supported, tile 896)"
     echo "    A — defaults (MoSR + auto bf16):"
     echo "    NOMOS2_IMAGE=$IMAGE $ROOT/scripts/docker-upscale.sh -o /tmp/nomos2_a.mp4 \\"
     echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --benchmark-frames 10"

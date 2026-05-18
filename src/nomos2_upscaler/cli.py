@@ -19,7 +19,8 @@ app = typer.Typer(
     rich_markup_mode="rich",
     help="Upscale video with Nomos2 (4×) and sensible encode defaults.",
     epilog="Escape hatches: --fp32, --preset dat, --quality fast|archive, --legacy-709-decode, --eight-bit-encode, "
-    "--temporal unified|fast|off, --detail off, --restore off (clean masters), --x265-params (see README). "
+    "--temporal unified|fast|off, --detail on (sharper edges), --preset mosr (faster), --restore off (clean masters), "
+    "--x265-params (see README). "
     "Deprecated: --no-temporal-blend; use --temporal off.",
 )
 
@@ -80,7 +81,7 @@ def main(
     ] = None,
     preset: Annotated[
         str,
-        typer.Option(help="Built-in HF preset when --model-path is omitted: mosr (default), dat."),
+        typer.Option(help="Built-in HF preset when --model-path is omitted: mosr (default), dat (slower, sharper)."),
     ] = "mosr",
     profile: Annotated[
         Optional[str],
@@ -147,15 +148,15 @@ def main(
     temporal_blend: Annotated[
         float,
         typer.Option(help="Temporal blend strength when temporal is unified or fast (0–1)."),
-    ] = 0.1,
+    ] = 0.14,
     scene_cut_threshold: Annotated[
         float,
         typer.Option(help="Mean abs HR difference above which temporal fusion is skipped (scene cut)."),
     ] = 0.12,
     detail: Annotated[
         str,
-        typer.Option(help="Mild edge-gated detail recovery after resize: on (default) or off."),
-    ] = "on",
+        typer.Option(help="Post-SR edge-gated detail: off (default, softer) or on for extra bite."),
+    ] = "off",
     no_detail_enhance: Annotated[
         bool,
         typer.Option(help="Disable mild detail recovery (same as --detail off)."),

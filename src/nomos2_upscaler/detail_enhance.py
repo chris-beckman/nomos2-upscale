@@ -1,4 +1,4 @@
-"""Luma-only edge-gated detail on float RGB [0,1] (default-on in mainline)."""
+"""Luma-only edge-gated detail on float RGB [0,1] (post-SR opt-in; pre-SR uses strength_scale)."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import torch
 import torch.nn.functional as F
 
 # Edge-gated unsharp on luminance only; flats/skin midtones stay near untouched.
-_DETAIL_THRESH = 0.020
-_DETAIL_STRENGTH = 0.22
-_DETAIL_GATE_RAMP = 0.05
-_LUMA_RATIO_CLAMP = (0.88, 1.14)
+_DETAIL_THRESH = 0.017
+_DETAIL_STRENGTH = 0.26
+_DETAIL_GATE_RAMP = 0.048
+_LUMA_RATIO_CLAMP = (0.87, 1.17)
 _LUMA_FLOOR = 0.02
 
 
@@ -25,7 +25,12 @@ def _box_blur(x: torch.Tensor, kernel: int = 3) -> torch.Tensor:
     return F.avg_pool2d(y, kernel_size=kernel, stride=1, padding=0)
 
 
-def apply_detail_enhance(hr: torch.Tensor, *, enabled: bool) -> torch.Tensor:
+def apply_detail_enhance(
+    hr: torch.Tensor,
+    *,
+    enabled: bool,
+    strength_scale: float = 1.0,
+) -> torch.Tensor:
     """
     hr: (1,3,H,W) float [0,1]. Returns same shape.
 
@@ -40,7 +45,8 @@ def apply_detail_enhance(hr: torch.Tensor, *, enabled: bool) -> torch.Tensor:
     high = (luma - blur).abs()
     gate = ((high - _DETAIL_THRESH) / _DETAIL_GATE_RAMP).clamp(0.0, 1.0)
     detail = luma - blur
-    luma_new = (luma + _DETAIL_STRENGTH * gate * detail).clamp(0.0, 1.0)
+    eff = _DETAIL_STRENGTH * max(0.0, strength_scale)
+    luma_new = (luma + eff * gate * detail).clamp(0.0, 1.0)
 
     eps = 1e-4
     safe = luma.clamp(min=eps)
