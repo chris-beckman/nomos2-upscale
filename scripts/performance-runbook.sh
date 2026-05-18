@@ -29,18 +29,24 @@ case "$cmd" in
     echo "    # or: nvidia-smi -l 1"
     ;;
   ab-timing)
-    echo "== A/B templates (defaults: preset dat, detail off, bf16 on GPU when supported, tile 896)"
-    echo "    A — defaults (MoSR + auto bf16):"
+    echo "== A/B templates (defaults: mosr + fbcnn, auto tile, bf16 on GPU when supported)"
+    echo "    A — defaults (MoSR + FBCNN + metrics):"
     echo "    NOMOS2_IMAGE=$IMAGE $ROOT/scripts/docker-upscale.sh -o /tmp/nomos2_a.mp4 \\"
-    echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --benchmark-frames 10"
+    echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --metrics --benchmark-frames 20"
     echo
     echo "    B — force fp32 (slower, max numerical safety):"
     echo "    NOMOS2_IMAGE=$IMAGE $ROOT/scripts/docker-upscale.sh -o /tmp/nomos2_b.mp4 \\"
     echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --fp32 --benchmark-frames 10"
     echo
-    echo "    C — DAT checkpoint (heavier model):"
+    echo "    C — quality12h profile (DAT + FBCNN):"
     echo "    NOMOS2_IMAGE=$IMAGE $ROOT/scripts/docker-upscale.sh -o /tmp/nomos2_c.mp4 \\"
-    echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --preset dat --benchmark-frames 10"
+    echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --profile quality12h --metrics --benchmark-frames 20"
+    echo
+    echo "    D — VRAM probe only:"
+    echo "    NOMOS2_IMAGE=$IMAGE $ROOT/scripts/docker-upscale.sh \\"
+    echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --calibrate-only"
+    echo
+    echo "    Full matrix: ./scripts/calibrate-gpu.sh \"$VIDEO_ABS\""
     ;;
   tile-hints)
     echo "== Tile tuning (1080p+ sources, multi-tile path)"

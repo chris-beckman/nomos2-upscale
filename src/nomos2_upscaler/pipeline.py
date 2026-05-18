@@ -29,7 +29,34 @@ from nomos2_upscaler.ffmpeg_exec import (
 from nomos2_upscaler.ffprobe import VideoProbe, fps_as_filter_fraction, probe_video
 from nomos2_upscaler.model_loader import apply_model_dtype, load_restoration_model, load_sr_model
 from nomos2_upscaler.progress_eta import FramePaceColumn, RollingEtaColumn
-from nomos2_upscaler.tiling import ResizeMode, downscale_max_height, resize_to_hw, upscale_with_oom_retry
+from nomos2_upscaler.run_metrics import (
+    FrameMetrics,
+    MetricsLogger,
+    RunContext,
+    cuda_vram_snapshot,
+    cuda_vram_total_mb,
+    reset_cuda_peak,
+)
+from nomos2_upscaler.tiling import (
+    ResizeMode,
+    downscale_max_height,
+    effective_tile_pad,
+    resize_to_hw,
+    upscale_with_oom_retry,
+)
+from nomos2_upscaler.messages import (
+    format_calibration_note,
+    format_job_geometry,
+    format_pace_line,
+    format_stage_split,
+    format_startup_gpu,
+    pace_advisory,
+    quality12h_hint,
+    suppress_known_rocm_warnings,
+)
+from nomos2_upscaler.vram_calibrate import CalibrationResult, calibrate_vram
+
+suppress_known_rocm_warnings()
 
 Quality = Literal["balanced", "fast", "archive"]
 Resolution = Literal["1080", "1440", "4k"]
@@ -38,7 +65,8 @@ RestoreMode = Literal["fbcnn", "off"]
 CAP_HEIGHT = {"1080": 1080, "1440": 1440, "4k": 2160}
 
 # Opinionated defaults: fewer tile forwards on large frames when VRAM allows; OOM path still halves.
-DEFAULT_LR_TILE_SIZE = 896
+DEFAULT_LR_TILE_SIZE = 1024
+DEFAULT_TILE_PAD = 48
 
 SCENE_CUT_DEFAULT = 0.12
 # Slightly higher blend softens motion edges without disabling temporal stability.
@@ -250,6 +278,11 @@ class UpscaleConfig:
         "x265_params",
         "restore",
         "restore_model_path",
+        "metrics_log",
+        "metrics_every",
+        "calibrate_only",
+        "max_hours",
+        "auto_tile_size",
     )
 
     def __init__(
@@ -266,8 +299,8 @@ class UpscaleConfig:
         preset: Literal["dat", "mosr"] = "mosr",
         strict: bool = False,
         output_fps: str | None = None,
-        tile_size: int = DEFAULT_LR_TILE_SIZE,
-        tile_pad: int = 48,
+        tile_size: int | None = None,
+        tile_pad: int | None = None,
         queue_size: int = 6,
         keep_logs: bool = False,
         video_codec: str | None = None,
@@ -292,6 +325,11 @@ class UpscaleConfig:
         x265_params: str | None = None,
         restore: RestoreMode = "fbcnn",
         restore_model_path: Path | None = None,
+        metrics_log: Path | None = None,
+        metrics_every: int = 60,
+        calibrate_only: bool = False,
+        max_hours: float | None = None,
+        auto_tile_size: bool = True,
     ) -> None:
         self.input_path = input_path
         self.output_path = output_path
@@ -305,7 +343,7 @@ class UpscaleConfig:
         self.strict = strict
         self.output_fps = output_fps
         self.tile_size = tile_size
-        self.tile_pad = tile_pad
+        self.tile_pad = tile_pad if tile_pad is not None else DEFAULT_TILE_PAD
         self.queue_size = queue_size
         self.keep_logs = keep_logs
         self.video_codec = video_codec
@@ -330,6 +368,11 @@ class UpscaleConfig:
         self.x265_params = x265_params
         self.restore = restore
         self.restore_model_path = restore_model_path
+        self.metrics_log = metrics_log
+        self.metrics_every = metrics_every
+        self.calibrate_only = calibrate_only
+        self.max_hours = max_hours
+        self.auto_tile_size = auto_tile_size
 
 
 def run_upscale(
@@ -474,23 +517,30 @@ def run_upscale(
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="nomos2_"))
     partial_video = tmp_dir / "video_only.mp4"
+    metrics: MetricsLogger | None = None
     try:
         device = _pick_device(cfg.device)
         dtype = _pick_dtype(device, fp16=cfg.fp16, bf16=cfg.bf16, force_fp32=cfg.force_fp32)
+        gpu_name = ""
+        vram_total = cuda_vram_total_mb()
         if device.type != "cuda":
             console.print(
-                "[bold red]WARNING:[/bold red] Running on CPU — expect ~10–50× slower than GPU. "
-                "Use ROCm/CUDA PyTorch and pass [bold]--device cuda[/bold] (Docker: "
-                "./scripts/docker-upscale.sh with /dev/kfd and /dev/dri)."
+                "[bold red]CPU inference[/bold red] — expect ~10–50× slower than GPU. "
+                "Use [bold]--device cuda[/bold] with ROCm/CUDA PyTorch "
+                "(Docker: ./scripts/docker-upscale.sh with /dev/kfd and /dev/dri)."
             )
         else:
-            name = torch.cuda.get_device_name(0) if torch.cuda.device_count() else "cuda"
-            console.print(f"Inference: {device} ({dtype}) | SR preset: {cfg.preset} | restore: {cfg.restore}")
-            if cfg.restore != "off":
-                console.print(
-                    "[dim]FBCNN + SR both resident on GPU — tight VRAM may force small tiles. "
-                    "Try --preset mosr, --restore off, or a lower --resolution cap if pace is very slow.[/dim]"
+            gpu_name = torch.cuda.get_device_name(0) if torch.cuda.device_count() else "cuda"
+            console.print(
+                format_startup_gpu(
+                    device=str(device),
+                    dtype=dtype,
+                    gpu_name=gpu_name,
+                    vram_mb=vram_total,
+                    preset=cfg.preset,
+                    restore=cfg.restore,
                 )
+            )
         model = load_sr_model(
             model_file,
             device=device,
@@ -565,6 +615,69 @@ def run_upscale(
 
         frame_bytes = probe.width * probe.height * 3
         est_frames = max(1, int(probe.duration_sec * fps_num / max(1, fps_den)))
+        lr_max = max(probe.width, probe.height)
+        overlap_lr = effective_tile_pad(lr_max, cfg.tile_pad)
+        tile_lr = cfg.tile_size if cfg.tile_size is not None else DEFAULT_LR_TILE_SIZE
+
+        calibration: CalibrationResult | None = None
+        if device.type == "cuda":
+            calibration = calibrate_vram(
+                lr_h=probe.height,
+                lr_w=probe.width,
+                restore_forward=restore_forward if restore_model is not None else None,
+                sr_forward=sr_forward,
+                sr_scale=scale,
+                device=device,
+                default_tile_lr=tile_lr,
+                overlap_lr=overlap_lr,
+            )
+            applied_auto = False
+            if calibration is not None and cfg.auto_tile_size and cfg.tile_size is None:
+                new_tile = min(DEFAULT_LR_TILE_SIZE, calibration.recommended_tile_lr)
+                applied_auto = new_tile != tile_lr
+                tile_lr = new_tile
+            if calibration is not None:
+                note = format_calibration_note(
+                    restore_path=calibration.restore_path,
+                    sr_path=calibration.sr_path,
+                    tile_lr=tile_lr,
+                    peak_mb=calibration.peak_vram_mb,
+                    probe_s=calibration.probe_wall_s,
+                    applied_auto_tile=applied_auto,
+                )
+                if note:
+                    console.print(f"[dim]{note}[/dim]")
+            qhint = quality12h_hint(
+                calibration=calibration,
+                preset=cfg.preset,
+                restore=cfg.restore,
+                lr_max_dim=lr_max,
+                out_height=out_h,
+            )
+            if qhint:
+                console.print(qhint)
+
+        if cfg.calibrate_only:
+            if calibration is None:
+                console.print("Calibration skipped (no CUDA device).")
+            else:
+                console.print(calibration.to_json())
+            return
+
+        console.print(
+            format_job_geometry(
+                lr_w=probe.width,
+                lr_h=probe.height,
+                out_w=out_w,
+                out_h=out_h,
+                est_frames=est_frames,
+                tile_lr=tile_lr,
+                pad_lr=overlap_lr,
+            )
+        )
+
+        if cfg.metrics_log is not None:
+            metrics = MetricsLogger(cfg.metrics_log, every_n=cfg.metrics_every)
 
         enc_proc = subprocess.Popen(
             enc_argv_run,
@@ -621,9 +734,33 @@ def run_upscale(
         tr = threading.Thread(target=reader, daemon=True)
         tr.start()
 
+        run_ctx = RunContext(
+            device=str(device),
+            device_name=gpu_name or str(device),
+            dtype=str(dtype).replace("torch.", ""),
+            preset=cfg.preset,
+            restore=cfg.restore,
+            lr_w=probe.width,
+            lr_h=probe.height,
+            out_w=out_w,
+            out_h=out_h,
+            est_frames=est_frames,
+            tile_size_lr=tile_lr,
+            tile_pad_lr=overlap_lr,
+            temporal=tmode,
+            temporal_blend=cfg.temporal_blend,
+            video_codec=vset.codec,
+            encoder_preset=vset.preset,
+            vram_total_mb=vram_total,
+            calibration_json=calibration.to_json() if calibration else None,
+        )
+        if metrics is not None:
+            metrics.write_context(run_ctx)
+
         prev_hr: torch.Tensor | None = None
         prev_lr: torch.Tensor | None = None
         frame_wall_s: deque[float] = deque(maxlen=24)
+        last_fm: FrameMetrics | None = None
 
         with Progress(
             TextColumn("[progress.description]{task.description}"),
@@ -641,43 +778,62 @@ def run_upscale(
                 if item is None:
                     break
                 t0 = time.perf_counter()
+                t_host = time.perf_counter()
                 arr = np.frombuffer(item, dtype=np.uint8).reshape((probe.height, probe.width, 3)).copy()
                 t = torch.from_numpy(arr).to(device=device, dtype=torch.float32)
                 t = t.permute(2, 0, 1).unsqueeze(0) / 255.0
+                host_io_s = time.perf_counter() - t_host
+                restore_s = 0.0
+                sr_s = 0.0
+                temporal_s = 0.0
+                encode_s = 0.0
+                tr_r_path, tr_s_path = "full", "full"
+                tr_r_tile, tr_s_tile = 0, 0
+                tr_r_n, tr_s_n = 1, 1
                 with torch.inference_mode():
                     if restore_model is not None:
-                        t = upscale_with_oom_retry(
+                        reset_cuda_peak()
+                        t_r0 = time.perf_counter()
+                        t, tr_r = upscale_with_oom_retry(
                             restore_forward,
                             t,
                             scale=1,
-                            initial_tile=cfg.tile_size,
+                            initial_tile=max(tile_lr, lr_max),
                             min_tile=64,
-                            overlap_lr=cfg.tile_pad,
+                            overlap_lr=overlap_lr,
                             device=device,
-                        ).clamp(0.0, 1.0)
+                        )
+                        restore_s = time.perf_counter() - t_r0
+                        t = t.clamp(0.0, 1.0)
                         t = apply_detail_enhance(
                             t,
                             enabled=True,
                             strength_scale=RESTORE_DETAIL_SCALE,
                         )
+                        tr_r_path, tr_r_tile, tr_r_n = tr_r.path, tr_r.tile_lr, tr_r.num_tiles
                         if device.type == "cuda":
                             torch.cuda.empty_cache()
                     curr_lr = t
-                    hr = upscale_with_oom_retry(
+                    reset_cuda_peak()
+                    t_sr0 = time.perf_counter()
+                    hr, tr_s = upscale_with_oom_retry(
                         sr_forward,
                         t,
                         scale=scale,
-                        initial_tile=cfg.tile_size,
+                        initial_tile=tile_lr,
                         min_tile=64,
-                        overlap_lr=cfg.tile_pad,
+                        overlap_lr=overlap_lr,
                         device=device,
                     )
+                    sr_s = time.perf_counter() - t_sr0
+                    tr_s_path, tr_s_tile, tr_s_n = tr_s.path, tr_s.tile_lr, tr_s.num_tiles
                     hr = downscale_max_height(hr, cap_h, mode=RESIZE_MODE_DEFAULT)
                     _, _, hh, ww = hr.shape
                     if (ww, hh) != (out_w, out_h):
                         hr = resize_to_hw(hr, out_h, out_w, mode=RESIZE_MODE_DEFAULT).clamp(0.0, 1.0)
 
                     scale_hw = (hh / float(probe.height), ww / float(probe.width))
+                    t_temp0 = time.perf_counter()
                     hr = apply_temporal_fuse(
                         tmode,
                         hr,
@@ -688,6 +844,7 @@ def run_upscale(
                         temporal_blend=cfg.temporal_blend,
                         scale_hw=scale_hw,
                     )
+                    temporal_s = time.perf_counter() - t_temp0
                     prev_hr = hr.detach()
                     prev_lr = curr_lr.detach()
                     hr = apply_detail_enhance(hr, enabled=cfg.detail_enhance)
@@ -699,37 +856,94 @@ def run_upscale(
                     .cpu()
                     .numpy()
                 )
+                t_enc0 = time.perf_counter()
                 enc_proc.stdin.write(out_np.tobytes())
+                encode_s = time.perf_counter() - t_enc0
                 if device.type == "cuda":
                     torch.cuda.synchronize()
                 wall_s = time.perf_counter() - t0
+                alloc, reserved, peak = cuda_vram_snapshot()
                 frame_wall_s.append(wall_s)
                 count += 1
                 progress.update(task, completed=min(count, est_frames))
+                last_fm = FrameMetrics(
+                    frame=count,
+                    wall_s=wall_s,
+                    restore_s=restore_s,
+                    sr_s=sr_s,
+                    temporal_s=temporal_s,
+                    host_io_s=host_io_s,
+                    encode_s=encode_s,
+                    restore_path=tr_r_path,
+                    sr_path=tr_s_path,
+                    restore_tile_lr=tr_r_tile,
+                    sr_tile_lr=tr_s_tile,
+                    restore_tiles=tr_r_n,
+                    sr_tiles=tr_s_n,
+                    vram_allocated_mb=alloc,
+                    vram_reserved_mb=reserved,
+                    vram_peak_mb=peak,
+                )
+                if metrics is not None:
+                    metrics.log_frame(last_fm)
                 if cfg.benchmark_frames is not None and count <= cfg.benchmark_frames:
-                    console.print(
-                        f"[benchmark] frame={count}/{est_frames} wall_s={wall_s:.4f}",
+                    progress.console.print(
+                        f"[benchmark] frame {count}: {wall_s:.3f}s "
+                        f"(restore {restore_s:.3f}s, sr {sr_s:.3f}s, {tr_s_path}×{tr_s_n})",
                         highlight=False,
                         markup=False,
                     )
                 if count == 10 and frame_wall_s:
                     avg10 = sum(frame_wall_s) / len(frame_wall_s)
                     proj_h = avg10 * est_frames / 3600.0
-                    console.print(
-                        f"Pace after {count} frames: {avg10:.2f}s/frame "
-                        f"(~{proj_h:.1f}h total at this rate for {est_frames} frames)",
+                    progress.console.print(
+                        format_pace_line(
+                            frames_sampled=count,
+                            avg_s=avg10,
+                            est_frames=est_frames,
+                            last=last_fm,
+                        ),
                         highlight=False,
+                        markup=False,
                     )
-                    if avg10 > 1.5 and device.type == "cuda":
-                        console.print(
-                            "[yellow]Pace is very slow — common causes: DAT + FBCNN on limited VRAM "
-                            "(many tiles/frame), or source resolution very high. "
-                            "Try --preset mosr and/or --restore off to approach prior runtimes.[/yellow]"
+                    note = pace_advisory(
+                        avg_s=avg10,
+                        proj_h=proj_h,
+                        device_is_cuda=device.type == "cuda",
+                        preset=cfg.preset,
+                        restore=cfg.restore,
+                        last=last_fm,
+                        max_hours=cfg.max_hours,
+                    )
+                    if last_fm is not None:
+                        progress.console.print(
+                            format_stage_split(
+                                restore_s=last_fm.restore_s,
+                                sr_s=last_fm.sr_s,
+                                encode_s=last_fm.encode_s,
+                                wall_s=last_fm.wall_s,
+                            ),
+                            highlight=False,
+                            markup=False,
                         )
-                    elif avg10 > 0.5 and device.type != "cuda":
-                        console.print(
-                            "[yellow]CPU inference — install GPU PyTorch or use docker-upscale.sh on ROCm.[/yellow]"
-                        )
+                    if note:
+                        progress.console.print(f"[yellow]{note}[/yellow]", highlight=False)
+
+        if metrics is not None:
+            summary = metrics.close(run_ctx)
+            console.print(
+                f"Done: ~{summary.projected_hours:.1f} h projected | "
+                f"median {summary.wall_median_s:.2f} s/frame | "
+                f"SR tiled {summary.pct_frames_sr_tiled:.0f}%"
+                + (
+                    f" | peak VRAM {summary.peak_vram_mb:.0f} MB"
+                    if summary.peak_vram_mb
+                    else ""
+                )
+            )
+            for w in summary.warnings:
+                console.print(f"[yellow]{w}[/yellow]")
+            console.print(f"[dim]Metrics: {cfg.metrics_log}[/dim]")
 
         enc_proc.stdin.close()
         dec_proc.wait()

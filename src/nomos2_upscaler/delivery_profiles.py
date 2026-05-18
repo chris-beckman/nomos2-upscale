@@ -62,11 +62,14 @@ def _x264_crf(quality: Quality, tier: HeightTier) -> int:
     return base
 
 
-def _x265_preset(quality: Quality) -> str:
+def _x265_preset(quality: Quality, tier: HeightTier) -> str:
     if quality == "fast":
         return "medium"
     if quality == "archive":
         return "veryslow"
+    # 4K+ output: medium keeps CRF quality but cuts encode wall time vs slow (common bottleneck).
+    if quality == "balanced" and tier == HeightTier.H2160:
+        return "medium"
     return "slow"
 
 
@@ -97,7 +100,9 @@ def resolve_video_settings(
         c = crf if crf is not None else (
             _x265_crf(quality, tier) if vc == "libx265" else _x264_crf(quality, tier)
         )
-        p = encoder_preset or (_x265_preset(quality) if vc == "libx265" else _x264_preset(quality))
+        p = encoder_preset or (
+            _x265_preset(quality, tier) if vc == "libx265" else _x264_preset(quality)
+        )
         if vc == "libx265":
             if x265_params is not None and x265_params.strip() == "":
                 xp: str | None = None
@@ -115,7 +120,7 @@ def resolve_video_settings(
         return VideoEncodeSettings(codec="libx264", crf=c, preset=p, x265_params=None)
 
     c = crf if crf is not None else _x265_crf(quality, tier)
-    p = encoder_preset or _x265_preset(quality)
+    p = encoder_preset or _x265_preset(quality, tier)
     if x265_params is not None and x265_params.strip() == "":
         xp = None
     elif x265_params is not None:

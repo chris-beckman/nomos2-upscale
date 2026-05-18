@@ -2,12 +2,39 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Callable, Literal
 
 import torch
 import torch.nn.functional as F
 
 ResizeMode = Literal["area", "bilinear", "bicubic"]
+TilingPath = Literal["full", "tiled"]
+
+
+@dataclass(frozen=True)
+class TilingResult:
+    path: TilingPath
+    tile_lr: int
+    num_tiles: int
+    oom_halves: int
+
+
+def count_tiles(H: int, W: int, tile_size: int, overlap_lr: int) -> int:
+    """Number of LR tiles in the grid (matches upscale_tiled loops)."""
+    if tile_size <= overlap_lr:
+        raise ValueError("tile_size must exceed overlap_lr")
+    if H < 2 or W < 2:
+        return 0
+    stride = tile_size - overlap_lr
+    n = 0
+    for y0 in range(0, H, stride):
+        for x0 in range(0, W, stride):
+            y1 = min(H, y0 + tile_size)
+            x1 = min(W, x0 + tile_size)
+            if y1 - y0 >= 2 and x1 - x0 >= 2:
+                n += 1
+    return n
 
 
 def _ramp_1d(length: int, ramp: int, edge_start: bool, edge_end: bool, device: torch.device) -> torch.Tensor:
@@ -120,20 +147,23 @@ def upscale_with_oom_retry(
     min_tile: int,
     overlap_lr: int,
     device: torch.device,
-) -> torch.Tensor:
+) -> tuple[torch.Tensor, TilingResult]:
     """Try full-frame forward first; on OOM use tiled path with halving tile."""
     _, _, H, W = lr.shape
     oom_types = (torch.cuda.OutOfMemoryError, MemoryError)
     try:
         with torch.inference_mode():
-            return forward(lr)
+            out = forward(lr)
+        return out, TilingResult(path="full", tile_lr=max(H, W), num_tiles=1, oom_halves=0)
     except oom_types:
         pass
 
     tile = initial_tile
+    halves = 0
+    initial = initial_tile
     while tile >= min_tile:
         try:
-            return upscale_tiled(
+            out = upscale_tiled(
                 forward,
                 lr,
                 scale=scale,
@@ -141,8 +171,16 @@ def upscale_with_oom_retry(
                 overlap_lr=overlap_lr,
                 device=device,
             )
+            n = count_tiles(H, W, tile, overlap_lr)
+            h = 0
+            t = initial
+            while t > tile:
+                h += 1
+                t //= 2
+            return out, TilingResult(path="tiled", tile_lr=tile, num_tiles=max(1, n), oom_halves=h)
         except oom_types:
             tile //= 2
+            halves += 1
     raise RuntimeError("OOM even at minimum tile size; try smaller input or --device cpu")
 
 
@@ -159,3 +197,10 @@ def downscale_max_height(
     new_h = max_height
     new_w = max(1, int(round(w * (new_h / h))))
     return resize_to_hw(hr, new_h, new_w, mode=mode).clamp(0.0, 1.0)
+
+
+def effective_tile_pad(lr_max_dim: int, default_pad: int) -> int:
+    """Smaller overlap on modest LR frames (720p-class) to cut tile count."""
+    if lr_max_dim <= 1280:
+        return min(default_pad, 32)
+    return default_pad

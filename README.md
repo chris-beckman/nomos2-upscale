@@ -10,7 +10,7 @@ With only **`INPUT`** and **`--resolution`**, the tool applies a **quality-first
 - **SR model:** **`--preset mosr`** by default (speed/VRAM-friendly). Use **`--preset dat`** for heavier DAT2 (often **several× slower**, especially with FBCNN on the same GPU).
 - **SR inference:** **`bf16` on GPU** when PyTorch reports bf16 is supported; **`float32`** on CPU or when bf16 is unavailable. Use **`--fp32`** on GPU to force full precision (slower, maximum numerical safety). **`--fp16`** / **`--bf16`** still override explicitly.
 - **SR tiling:** default **`--tile-size 896`** LR (fewer forwards per frame when tiling kicks in); tune down if you hit VRAM limits (OOM retry still halves tiles).
-- **Encode ladder:** **`--quality balanced`** by default (`slow` x265 preset vs `veryslow` for `archive`). Use **`--quality archive`** for a slower final pass, or **`fast`** for quicker drafts.
+- **Encode ladder:** **`--quality balanced`** by default (`slow` x265 at 1080p; **`medium`** at 4K output to reduce encode wall time). Use **`--quality archive`** for a slower final pass, or **`fast`** for quicker drafts.
 - **Decode:** **`zscale`** for Rec.709 **limited → full** RGB when your FFmpeg build includes `zscale`; otherwise the legacy **`scale`** graph. **`--legacy-709-decode`** forces `scale`.
 - **Geometry:** **area**-style downsizing when capping height or fitting exact output dimensions (avoids stacked bilinear softening).
 - **HEVC:** **`yuv420p10le`** when encoding with **`libx265`** (unless **`--eight-bit-encode`**). Improves banding vs 8-bit; some players/hardware may not decode 10-bit HEVC—use **`--eight-bit-encode`** or **`--compat-h264`** if needed.
@@ -141,7 +141,8 @@ Requires **ffmpeg ≥ 5** on `PATH` (or pass `--ffmpeg` / `--ffprobe`).
 | `--restore` | `fbcnn` (default) or `off` — FBCNN pre-SR artifact cleanup |
 | `--no-restore` | Same as `--restore off` |
 | `--restore-model-path` | Custom spandrel Restoration 1× weights |
-| `--profile compressed` | `--clean-source` (full deband/deblock on top of default stack) |
+| `--profile compressed` | DAT + `--clean-source` (max compressed-source stack) |
+| `--profile quality12h` | DAT + FBCNN (max detail, slower than default) |
 | `--eight-bit-encode` | Force 8-bit `yuv420p` (no 10-bit HEVC) |
 | `--temporal` | `unified` (default), `fast`, or `off` — temporal fusion after SR |
 | `--temporal-blend` | Blend strength 0–1 when temporal is `unified` or `fast` |
@@ -154,7 +155,13 @@ Requires **ffmpeg ≥ 5** on `PATH` (or pass `--ffmpeg` / `--ffprobe`).
 | `--preset` | `mosr` (default), `dat` — HF checkpoint when not using `--model-path` |
 | `--device` | `auto`, `cpu`, `cuda` |
 | `--output-fps` | CFR override (`30000/1001`, etc.) |
-| `--tile-size`, `--tile-pad` | Tiling for VRAM (default tile **896** LR) |
+| `--tile-size` | LR tile size; omit for **auto** after VRAM probe (cap **1024**) |
+| `--tile-pad` | LR tile overlap (default **48**; **32** on 720p-class sources) |
+| `--metrics` | Write `{output}.metrics.jsonl` (structured timings + tiling + VRAM) |
+| `--metrics-log` | Custom JSONL metrics path |
+| `--metrics-every N` | Sample every N frames after the first 30 |
+| `--calibrate-only` | VRAM/tile probe then exit (JSON) |
+| `--max-hours` | Warn after frame 10 if projected runtime exceeds N hours |
 | `--queue-size` | Bounded decode queue |
 | `--keep-logs` | Keep full FFmpeg stderr beside output |
 | `--fp32` | Force float32 on GPU (disables default bf16) |
@@ -168,7 +175,23 @@ Run `nomos2-upscale --help` for Typer’s full option list.
 
 ### Performance
 
-If ETA jumps to **many tens of hours** for a clip that used to finish in a few hours, check the startup line **`Inference: cuda:0`** (not CPU). Default **FBCNN + MoSR** keeps two models on GPU; **`--preset dat`** adds a much heavier SR net and can multiply runtime on the same hardware. **`--restore off`** drops FBCNN and often helps VRAM so SR can use **fewer/larger tiles**. For a quick sanity check: `--benchmark-frames 10` and read `wall_s` per frame.
+If ETA jumps to **many tens of hours**, open the metrics log or stderr:
+
+- **`Inference: cuda:0`** must appear (not CPU).
+- **`sr_path":"tiled"`** with high **`sr_tiles`** → VRAM tiling bottleneck; try default auto-tile, `--preset mosr`, or `--restore off`.
+- **`restore_s` + `sr_s`** in JSONL show which stage dominates.
+
+**720p→4k** on ~20GB VRAM with CUDA/ROCm active should usually use **full-frame** inference (not heavy tiling). Use **`--profile quality12h`** (DAT + FBCNN) when you want more detail and metrics show comfortable headroom.
+
+```bash
+nomos2-upscale in.mp4 --resolution 4k --metrics --benchmark-frames 10
+nomos2-upscale in.mp4 --resolution 4k --calibrate-only --device cuda
+./scripts/calibrate-gpu.sh /abs/path/clip.mp4
+```
+
+Metrics JSONL lines: `type=context` (run setup), `type=frame` (per-frame samples; includes `restore_s`, `sr_s`, `encode_s`), `type=summary` (medians, % tiled, projected hours).
+
+**Bottlenecks (what we know):** On GPU, wall time is usually **FBCNN + MoSR 4×** (`restore_s` + `sr_s` in metrics). **Tiling** (`sr_path=tiled`, many tiles) is the failure mode that caused 100h+ runs. **CPU** or **DAT** multiply cost. **Encode** (`encode_s`) is a smaller but real slice at 4K — balanced 4K output uses x265 **`medium`**.
 
 ### Performance runbook (GPU host)
 
@@ -176,6 +199,7 @@ If ETA jumps to **many tens of hours** for a clip that used to finish in a few h
 ./scripts/performance-runbook.sh gpu-sanity [video.mp4]   # ffprobe + dry-run hints + rocm-smi reminder
 ./scripts/performance-runbook.sh ab-timing [video.mp4]    # templates: default vs --fp32 vs --preset dat
 ./scripts/performance-runbook.sh tile-hints               # tile-size / tile-pad tuning notes
+./scripts/calibrate-gpu.sh [video.mp4]                    # A/B matrix + metrics table
 ```
 
 ## ROCm / Docker

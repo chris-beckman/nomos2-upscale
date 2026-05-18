@@ -10,8 +10,11 @@ from huggingface_hub import hf_hub_download
 from rich.console import Console
 
 from nomos2_upscaler.config import PRESETS, RESTORE_PRESETS
+from nomos2_upscaler.messages import suppress_known_rocm_warnings
 from nomos2_upscaler.paths import default_output_path
 from nomos2_upscaler.pipeline import DEFAULT_LR_TILE_SIZE, UpscaleConfig, run_upscale
+
+suppress_known_rocm_warnings()
 
 app = typer.Typer(
     name="nomos2-upscale",
@@ -85,7 +88,9 @@ def main(
     ] = "mosr",
     profile: Annotated[
         Optional[str],
-        typer.Option(help="Pipeline profile: 'compressed' → --preset dat + --clean-source."),
+        typer.Option(
+            help="Pipeline profile: 'compressed' (dat+clean-source), 'quality12h' (dat+fbcnn, max detail, slower).",
+        ),
     ] = None,
     restore: Annotated[
         str,
@@ -105,10 +110,15 @@ def main(
         typer.Option(help="CFR override, e.g. 24000/1001 or 25."),
     ] = None,
     tile_size: Annotated[
-        int,
-        typer.Option(help=f"Initial LR tile size for VRAM tiling (default {DEFAULT_LR_TILE_SIZE})."),
-    ] = DEFAULT_LR_TILE_SIZE,
-    tile_pad: Annotated[int, typer.Option(help="LR overlap padding between tiles.")] = 48,
+        Optional[int],
+        typer.Option(
+            help=f"LR tile size for VRAM tiling; omit for auto (default cap {DEFAULT_LR_TILE_SIZE} after VRAM probe).",
+        ),
+    ] = None,
+    tile_pad: Annotated[
+        Optional[int],
+        typer.Option(help="LR overlap padding between tiles (default 48; 32 on 720p-class sources)."),
+    ] = None,
     queue_size: Annotated[int, typer.Option(help="Decode→SR bounded queue depth.")] = 6,
     keep_logs: Annotated[bool, typer.Option(help="Keep full ffmpeg stderr log beside output.")] = False,
     legacy_709_decode: Annotated[
@@ -186,6 +196,26 @@ def main(
             help="Log wall-clock seconds for each of the first N frames (stderr); uses cuda synchronize when on GPU.",
         ),
     ] = None,
+    metrics: Annotated[
+        bool,
+        typer.Option(help="Write {output_stem}.metrics.jsonl beside the output video."),
+    ] = False,
+    metrics_log: Annotated[
+        Optional[Path],
+        typer.Option(help="Append structured JSONL metrics to this path."),
+    ] = None,
+    metrics_every: Annotated[
+        int,
+        typer.Option(help="Log every N frames to JSONL after the first 30 (always dense early)."),
+    ] = 60,
+    calibrate_only: Annotated[
+        bool,
+        typer.Option(help="Run VRAM/tile probes on loaded models and exit (prints JSON)."),
+    ] = False,
+    max_hours: Annotated[
+        Optional[float],
+        typer.Option(help="Warn after frame 10 if projected runtime exceeds this many hours."),
+    ] = None,
     ffmpeg: Annotated[str, typer.Option(help="ffmpeg binary path.")] = "ffmpeg",
     ffprobe: Annotated[str, typer.Option(help="ffprobe binary path.")] = "ffprobe",
 ) -> None:
@@ -199,14 +229,24 @@ def main(
     if no_restore:
         rmode = "off"
     if profile is not None:
-        if profile.strip().lower() != "compressed":
-            raise typer.BadParameter("profile must be 'compressed' when set")
-        preset = "dat"
-        clean_source = True
+        prof = profile.strip().lower()
+        if prof == "compressed":
+            preset = "dat"
+            clean_source = True
+        elif prof == "quality12h":
+            preset = "dat"
+        else:
+            raise typer.BadParameter("profile must be 'compressed' or 'quality12h' when set")
     if device not in ("auto", "cpu", "cuda"):
         raise typer.BadParameter("device must be auto, cpu, or cuda")
     if benchmark_frames is not None and benchmark_frames < 1:
         raise typer.BadParameter("--benchmark-frames must be >= 1 when set")
+    if metrics_every < 1:
+        raise typer.BadParameter("--metrics-every must be >= 1")
+    if max_hours is not None and max_hours <= 0:
+        raise typer.BadParameter("--max-hours must be positive when set")
+    if tile_size is not None and tile_size < 64:
+        raise typer.BadParameter("--tile-size must be >= 64 when set")
     if fp32 and (fp16 or bf16):
         raise typer.BadParameter("--fp32 cannot be combined with --fp16 or --bf16")
 
@@ -219,6 +259,11 @@ def main(
     out = (output if output is not None else default_output_path(input_path, res)).expanduser().resolve().with_suffix(
         ".mp4"
     )
+    metrics_path: Path | None = None
+    if metrics_log is not None:
+        metrics_path = metrics_log.expanduser().resolve()
+    elif metrics:
+        metrics_path = out.with_suffix(".metrics.jsonl")
 
     if model_path is not None:
         weights = model_path.expanduser().resolve()
@@ -252,6 +297,7 @@ def main(
         output_fps=output_fps,
         tile_size=tile_size,
         tile_pad=tile_pad,
+        auto_tile_size=tile_size is None,
         queue_size=queue_size,
         keep_logs=keep_logs,
         video_codec=video_codec,
@@ -276,6 +322,10 @@ def main(
         x265_params=x265_params,
         restore=rmode,  # type: ignore[arg-type]
         restore_model_path=restore_model_path,
+        metrics_log=metrics_path,
+        metrics_every=metrics_every,
+        calibrate_only=calibrate_only,
+        max_hours=max_hours,
     )
     run_upscale(cfg, model_file=weights, restore_model_file=restore_weights, console=console)
     if not dry_run:

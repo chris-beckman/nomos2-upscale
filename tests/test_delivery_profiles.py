@@ -15,8 +15,8 @@ from nomos2_upscaler.delivery_profiles import (
     ("quality", "final_h", "libx265", "compat", "expect"),
     [
         ("balanced", 1080, True, False, ("libx265", 18, "slow")),
-        ("balanced", 1440, True, False, ("libx265", 20, "slow")),
-        ("balanced", 2160, True, False, ("libx265", 20, "slow")),
+        ("balanced", 1440, True, False, ("libx265", 20, "medium")),
+        ("balanced", 2160, True, False, ("libx265", 20, "medium")),
         ("fast", 1080, True, False, ("libx265", 19, "medium")),
         ("archive", 1080, True, False, ("libx265", 17, "veryslow")),
         ("balanced", 1080, False, False, ("libx264", 17, "slow")),
