@@ -1,6 +1,6 @@
 # ROCm 6.2 user-space; host AMDGPU driver must support this ROCm generation.
 # See https://rocm.docs.amd.com/
-FROM rocm/dev-ubuntu-22.04:6.2
+FROM rocm/dev-ubuntu-22.04:7.2.4
 
 # Jammy apt ffmpeg is 4.4; static build in /usr/local/bin (ffmpeg 5+).
 ARG FFMPEG_STATIC_URL=https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
