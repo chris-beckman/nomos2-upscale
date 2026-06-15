@@ -8,7 +8,7 @@ from typing import Literal
 import typer
 from huggingface_hub import hf_hub_download
 
-from nomos2_upscale.config import PRESETS, RESTORE_PRESETS
+from nomos2_upscale.config import PRESETS, RESTORE_PRESETS, HfPreset
 from nomos2_upscale.paths import default_output_path
 from nomos2_upscale.pipeline import UpscaleConfig
 from nomos2_upscale.profiles import ProfileOverrides, apply_profile
@@ -74,6 +74,16 @@ def dtype_to_flags(dtype: DtypeName) -> tuple[bool, bool, bool]:
     return False, False, False
 
 
+def download_hf_preset(preset: HfPreset) -> Path:
+    return Path(
+        hf_hub_download(
+            repo_id=preset.repo_id,
+            filename=preset.filename,
+            revision=preset.revision,
+        )
+    )
+
+
 def resolve_weights(
     *,
     preset: str,
@@ -87,7 +97,7 @@ def resolve_weights(
     if preset not in PRESETS:
         raise typer.BadParameter("preset must be dat or mosr")
     hf = PRESETS[preset]
-    return Path(hf_hub_download(repo_id=hf.repo_id, filename=hf.filename))
+    return download_hf_preset(hf)
 
 
 def resolve_restore_weights(
@@ -103,7 +113,7 @@ def resolve_restore_weights(
             raise typer.BadParameter(f"Restore model file not found: {restore_weights}")
         return restore_weights
     rh = RESTORE_PRESETS["fbcnn"]
-    return Path(hf_hub_download(repo_id=rh.repo_id, filename=rh.filename))
+    return download_hf_preset(rh)
 
 
 def merge_profile(

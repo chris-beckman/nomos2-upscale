@@ -85,4 +85,18 @@ export HF_TOKEN=hf_...   # optional, avoids rate limits
 export HF_HOME=~/.cache/huggingface
 ```
 
-Weights download on first run (MoSR/DAT, FBCNN).
+Weights download on first run (MoSR/DAT, FBCNN). Default presets pin a specific Hub **revision** in `src/nomos2_upscale/config.py`; bump those commits intentionally when updating weights.
+
+Store tokens in a local `.env` file if you like — it is gitignored. Do not commit `HF_TOKEN` or other secrets.
+
+## Security and trust
+
+nomos2-upscale is a **local CLI**: you choose input files, output paths, and optional model paths. Treat these like any other command-line tool that runs FFmpeg and loads neural network weights.
+
+| Risk | Guidance |
+|------|----------|
+| **HF_TOKEN / secrets** | Keep in `.env` or your shell profile; never commit them. |
+| **Default weights** | Downloaded from pinned Hugging Face revisions (`Phips/…`, `fofr/comfyui`). Review [NOTICE](../NOTICE) for attribution. |
+| **`--model-path` / `--restore-model-path`** | Only load files from sources you trust. Prefer **`.safetensors`** when available. **`.pth`** / **`.pt`** can execute code during load; spandrel restricts pickle for `.pth`, but **`.pt` TorchScript** is still a stronger trust boundary. |
+| **Input video** | FFmpeg parses untrusted media like any decoder; avoid running on files you do not trust on sensitive systems. |
+| **Docker images** | Docker builds verify the static FFmpeg tarball SHA256. Set `NOMOS2_IMAGE_CUDA` / `NOMOS2_IMAGE_ROCM` only to images you built or trust. |

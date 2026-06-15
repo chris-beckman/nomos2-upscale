@@ -4,6 +4,8 @@ FROM rocm/dev-ubuntu-22.04:6.2
 
 # Jammy apt ffmpeg is 4.4; static build in /usr/local/bin (ffmpeg 5+).
 ARG FFMPEG_STATIC_URL=https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
+# SHA256 of ffmpeg-release-amd64-static.tar.xz (2024-08-24); bump when updating the URL.
+ARG FFMPEG_STATIC_SHA256=abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -13,6 +15,7 @@ RUN apt-get update \
         python3-pip \
         python3-venv \
     && curl -fsSL -o /tmp/ff.tar.xz "${FFMPEG_STATIC_URL}" \
+    && echo "${FFMPEG_STATIC_SHA256}  /tmp/ff.tar.xz" | sha256sum -c - \
     && tar -xJf /tmp/ff.tar.xz -C /tmp \
     && FDIR=$(find /tmp -maxdepth 1 -type d -name 'ffmpeg-*-amd64-static' | head -1) \
     && install -m0755 "${FDIR}/ffmpeg" "${FDIR}/ffprobe" /usr/local/bin/ \

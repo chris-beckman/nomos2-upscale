@@ -57,4 +57,4 @@ Root-owned outputs: pass `-o` to a writable path or fix ownership on the bind mo
 
 ## Licensing
 
-Images bundle static FFmpeg from [johnvansickle.com](https://johnvansickle.com/ffmpeg/) (**GPLv3**). Python package: **Apache-2.0** — [LICENSE](../LICENSE), [NOTICE](../NOTICE).
+Images bundle static FFmpeg from [johnvansickle.com](https://johnvansickle.com/ffmpeg/) (**GPLv3**). The Dockerfile verifies the tarball **SHA256** before install. Python package: **Apache-2.0** — [LICENSE](../LICENSE), [NOTICE](../NOTICE).
