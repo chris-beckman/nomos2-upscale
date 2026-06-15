@@ -1,5 +1,5 @@
 # NVIDIA CUDA runtime + static FFmpeg 5+ + PyTorch CUDA wheels.
-FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
+FROM nvidia/cuda:13.3.0-runtime-ubuntu22.04
 
 ARG FFMPEG_STATIC_URL=https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
 # SHA256 of ffmpeg-release-amd64-static.tar.xz (2024-08-24); bump when updating the URL.
