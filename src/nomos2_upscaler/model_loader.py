@@ -40,7 +40,6 @@ def load_restoration_model(
     device: torch.device,
     strict: bool,
 ) -> ImageModelDescriptor:
-    """Load a 1× restoration model (e.g. FBCNN) for pre-SR artifact cleanup."""
     loader = ModelLoader()
     model = loader.load_from_file(str(path))
     if not isinstance(model, ImageModelDescriptor):

@@ -78,8 +78,6 @@ class RunSummary:
 
 
 class MetricsLogger:
-    """Append JSONL metrics; sample every N frames after warmup window."""
-
     def __init__(
         self,
         path: Path | None,
@@ -183,7 +181,7 @@ def build_summary(
     )
 
 
-def cuda_vram_snapshot() -> tuple[float | None, float | None, float | None]:
+def gpu_vram_snapshot() -> tuple[float | None, float | None, float | None]:
     import torch
 
     if not torch.cuda.is_available():
@@ -194,7 +192,7 @@ def cuda_vram_snapshot() -> tuple[float | None, float | None, float | None]:
     return alloc, reserved, peak
 
 
-def cuda_vram_total_mb() -> float | None:
+def gpu_vram_total_mb() -> float | None:
     import torch
 
     if not torch.cuda.is_available():
@@ -203,8 +201,8 @@ def cuda_vram_total_mb() -> float | None:
     return props.total_memory / (1024 * 1024)
 
 
-def reset_cuda_peak() -> None:
+def reset_gpu_peak(device_type: str) -> None:
     import torch
 
-    if torch.cuda.is_available():
+    if device_type == "cuda" and torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats()

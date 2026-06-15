@@ -10,7 +10,10 @@ if TYPE_CHECKING:
 
 
 def suppress_known_rocm_warnings() -> None:
-    """PyTorch ROCm wheels may warn about hipBLASLt on RDNA; safe to ignore."""
+    import torch
+
+    if not getattr(torch.version, "hip", None):
+        return
     warnings.filterwarnings(
         "ignore",
         message=r".*hipBLASLt.*",
@@ -29,17 +32,15 @@ def format_dtype(dtype: object) -> str:
 
 def format_startup_gpu(
     *,
-    device: str,
+    backend_label: str,
     dtype: object,
-    gpu_name: str,
     vram_mb: float | None,
     preset: str,
     restore: str,
 ) -> str:
     vram = f", {vram_mb:.0f} MB VRAM" if vram_mb else ""
     stack = f"{preset} + {restore}" if restore != "off" else preset
-    name = gpu_name or device
-    return f"GPU: {name} ({format_dtype(dtype)}{vram}) | stack: {stack}"
+    return f"GPU: {backend_label} ({format_dtype(dtype)}{vram}) | stack: {stack}"
 
 
 def format_job_geometry(
@@ -99,21 +100,15 @@ def pace_advisory(
     *,
     avg_s: float,
     proj_h: float,
-    device_is_cuda: bool,
+    device_is_gpu: bool,
     preset: str,
     restore: str,
     last: FrameMetrics | None,
-    max_hours: float | None,
 ) -> str | None:
-    """Return a short actionable note, or None if pace looks normal."""
-    if not device_is_cuda:
+    if not device_is_gpu:
         if avg_s > 0.5:
-            return "Running on CPU — use --device cuda and a ROCm/CUDA PyTorch build."
+            return "Running on CPU — use --device cuda (or mps on Apple Silicon) with a GPU PyTorch build."
         return None
-
-    if max_hours is not None and proj_h > max_hours:
-        tips = _speed_tips(preset=preset, restore=restore, tiled=True)
-        return f"Projected {proj_h:.1f} h exceeds --max-hours {max_hours:g}. {tips}"
 
     if last is None:
         return None
@@ -130,7 +125,6 @@ def pace_advisory(
             detail.append(f"sr×{last.sr_tiles}")
         return f"Heavy tiling ({', '.join(detail)}). {tips}"
 
-    # Full-frame dual-model on GPU: ~1–2.5 s/frame for 720p→4k is expected.
     if avg_s > 3.0:
         tips = _speed_tips(preset=preset, restore=restore, tiled=False)
         return f"Unusually slow for full-frame inference. {tips}"
@@ -138,7 +132,7 @@ def pace_advisory(
     return None
 
 
-def quality12h_hint(
+def quality_profile_hint(
     *,
     calibration: object | None,
     preset: str,
@@ -146,9 +140,6 @@ def quality12h_hint(
     lr_max_dim: int,
     out_height: int,
 ) -> str | None:
-    """
-    Suggest DAT profile only when VRAM probe shows full-frame headroom on a 720p-class→4K job.
-    """
     if preset != "mosr" or restore == "off" or calibration is None:
         return None
     if lr_max_dim > 1280 or out_height < 2160:
@@ -159,13 +150,12 @@ def quality12h_hint(
     if restore_path != "full" or sr_path != "full" or probe_s > 1.2:
         return None
     return (
-        "[dim]VRAM headroom: optional --profile quality12h (DAT) for more detail; "
-        "expect roughly 1.5–2× slower than MoSR.[/dim]"
+        "[dim]VRAM headroom: optional --profile quality for the same MoSR stack "
+        "with CRF 18 / slow x265 (minimal extra GPU time).[/dim]"
     )
 
 
 def format_stage_split(*, restore_s: float, sr_s: float, encode_s: float, wall_s: float) -> str:
-    """One-line breakdown of where time went on the last frame."""
     other = max(0.0, wall_s - restore_s - sr_s - encode_s)
     return (
         f"split: restore {restore_s:.2f}s, sr {sr_s:.2f}s, encode {encode_s:.2f}s, other {other:.2f}s"
@@ -175,9 +165,9 @@ def format_stage_split(*, restore_s: float, sr_s: float, encode_s: float, wall_s
 def _speed_tips(*, preset: str, restore: str, tiled: bool) -> str:
     hints: list[str] = []
     if preset == "dat":
-        hints.append("use --preset mosr")
+        hints.append("--profile default or --preset mosr")
     if restore != "off":
-        hints.append("--restore off")
+        hints.append("--restore off or --profile clean")
     if tiled and preset == "mosr" and restore == "off":
         hints.append("lower --resolution")
     if not hints:

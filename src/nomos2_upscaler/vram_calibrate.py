@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import asdict, dataclass
-from typing import Callable
+from typing import Callable, Protocol
 
 import torch
 
 from nomos2_upscaler.tiling import TilingResult, upscale_with_oom_retry
+
+
+class StageCallback(Protocol):
+    def __call__(self, message: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -28,6 +32,36 @@ class CalibrationResult:
 
 def _dummy_lr(h: int, w: int, device: torch.device) -> torch.Tensor:
     return torch.zeros(1, 3, h, w, device=device, dtype=torch.float32)
+
+
+def warmup_gpu_models(
+    *,
+    device: torch.device,
+    sr_forward: Callable[[torch.Tensor], torch.Tensor],
+    restore_forward: Callable[[torch.Tensor], torch.Tensor] | None,
+    on_stage: StageCallback | None = None,
+) -> float:
+    if device.type != "cuda":
+        return 0.0
+
+    def stage(msg: str) -> None:
+        if on_stage is not None:
+            on_stage(msg)
+
+    stage(
+        "GPU warmup: first launch may compile kernels (often 1–10+ min on a cold ROCm start)…"
+    )
+    t0 = time.perf_counter()
+    tiny = torch.zeros(1, 3, 64, 64, device=device, dtype=torch.float32)
+    with torch.inference_mode():
+        _ = sr_forward(tiny)
+        torch.cuda.synchronize()
+        if restore_forward is not None:
+            _ = restore_forward(tiny)
+            torch.cuda.synchronize()
+    wall = time.perf_counter() - t0
+    stage(f"GPU warmup done ({wall:.1f}s)")
+    return wall
 
 
 def _probe_forward(
@@ -70,13 +104,14 @@ def calibrate_vram(
     default_tile_lr: int,
     overlap_lr: int,
     min_tile: int = 64,
+    on_stage: StageCallback | None = None,
 ) -> CalibrationResult | None:
-    """
-    Binary-search max stable SR tile with both models resident.
-    Returns None on CPU (no calibration).
-    """
     if device.type != "cuda":
         return None
+
+    def stage(msg: str) -> None:
+        if on_stage is not None:
+            on_stage(msg)
 
     lr = _dummy_lr(lr_h, lr_w, device)
     peak = 0.0
@@ -84,6 +119,8 @@ def calibrate_vram(
 
     restore_tr = TilingResult(path="full", tile_lr=max(lr_h, lr_w), num_tiles=1, oom_halves=0)
     if restore_forward is not None:
+        stage(f"VRAM probe: restore model, full {lr_w}×{lr_h} frame…")
+        t_step = time.perf_counter()
         restore_tr, p = _probe_forward(
             "restore",
             restore_forward,
@@ -95,9 +132,15 @@ def calibrate_vram(
             min_tile=min_tile,
         )
         peak = max(peak, p)
+        stage(
+            f"VRAM probe: restore done in {time.perf_counter() - t_step:.1f}s "
+            f"({restore_tr.path}, peak {p:.0f} MB)"
+        )
         if device.type == "cuda":
             torch.cuda.empty_cache()
 
+    stage(f"VRAM probe: SR model, full {lr_w}×{lr_h} frame…")
+    t_step = time.perf_counter()
     sr_tr, p = _probe_forward(
         "sr_full",
         sr_forward,
@@ -109,10 +152,15 @@ def calibrate_vram(
         min_tile=min_tile,
     )
     peak = max(peak, p)
+    stage(
+        f"VRAM probe: SR done in {time.perf_counter() - t_step:.1f}s "
+        f"({sr_tr.path}, peak {p:.0f} MB)"
+    )
 
     if sr_tr.path == "full":
         recommended = max(lr_h, lr_w, default_tile_lr)
         wall = time.perf_counter() - t0
+        stage(f"VRAM probe: finished in {wall:.1f}s (full-frame OK, tile_lr={recommended})")
         return CalibrationResult(
             restore_path=restore_tr.path,
             sr_path=sr_tr.path,
@@ -123,7 +171,7 @@ def calibrate_vram(
             sr_tile_lr=sr_tr.tile_lr,
         )
 
-    # Binary search largest tile that succeeds for SR with models still loaded
+    stage("VRAM probe: SR tiled fallback (searching max tile)…")
     lo, hi = min_tile, min(default_tile_lr, max(lr_h, lr_w))
     best = min_tile
     best_tr = sr_tr
@@ -149,6 +197,7 @@ def calibrate_vram(
             hi = mid - 8
 
     wall = time.perf_counter() - t0
+    stage(f"VRAM probe: finished in {wall:.1f}s (recommended tile_lr={best})")
     return CalibrationResult(
         restore_path=restore_tr.path,
         sr_path=best_tr.path,

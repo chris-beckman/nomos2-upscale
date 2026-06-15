@@ -11,13 +11,12 @@ class HfPreset:
     filename: str
 
 
-# CLI default preset is mosr (VRAM/speed); dat is heavier and much slower on many GPUs.
 PRESETS: dict[str, HfPreset] = {
     "dat": HfPreset("Phips/4xNomos2_hq_dat2", "4xNomos2_hq_dat2.safetensors"),
     "mosr": HfPreset("Phips/4xNomos2_hq_mosr", "4xNomos2_hq_mosr.pth"),
 }
 
-# FBCNN color JPEG artifact removal (Apache-2.0); hosted mirror for hf_hub_download.
+# FBCNN: Apache-2.0 — https://github.com/jiaxi-jiang/FBCNN (HF mirror: fofr/comfyui)
 RESTORE_PRESETS: dict[str, HfPreset] = {
     "fbcnn": HfPreset("fofr/comfyui", "fbcnn/fbcnn_color.pth"),
 }

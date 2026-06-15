@@ -1,5 +1,3 @@
-"""_pick_dtype opinionated defaults and escape hatches."""
-
 from __future__ import annotations
 
 import pytest

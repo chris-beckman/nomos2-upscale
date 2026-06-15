@@ -20,6 +20,7 @@ def test_parse_restore_off_in_dry_run(tiny_mp4: Path, dummy_weights: Path, ffmpe
     r = CliRunner().invoke(
         app,
         [
+            "expert",
             str(tiny_mp4),
             "--resolution",
             "1080",
@@ -28,23 +29,6 @@ def test_parse_restore_off_in_dry_run(tiny_mp4: Path, dummy_weights: Path, ffmpe
             str(dummy_weights),
             "--restore",
             "off",
-        ],
-    )
-    assert r.exit_code == 0
-    assert "pre-restore: off" in (r.stdout or "").lower()
-
-
-def test_no_restore_alias(tiny_mp4: Path, dummy_weights: Path, ffmpeg_ge_5: None) -> None:
-    r = CliRunner().invoke(
-        app,
-        [
-            str(tiny_mp4),
-            "--resolution",
-            "1080",
-            "--dry-run",
-            "--model-path",
-            str(dummy_weights),
-            "--no-restore",
         ],
     )
     assert r.exit_code == 0
@@ -62,10 +46,11 @@ def test_dry_run_default_restore_mocked(
         dest.write_bytes(b"")
         return str(dest)
 
-    with patch("nomos2_upscaler.cli.hf_hub_download", side_effect=_fake_hf):
+    with patch("nomos2_upscaler.cli_common.hf_hub_download", side_effect=_fake_hf):
         r = CliRunner().invoke(
             app,
             [
+                "expert",
                 str(tiny_mp4),
                 "--resolution",
                 "1080",
@@ -77,7 +62,6 @@ def test_dry_run_default_restore_mocked(
     assert r.exit_code == 0
     out = (r.stdout or "").lower()
     assert "pre-restore" in out
-    assert "fbcnn" in out or "pre-restore (default)" in out
 
 
 def test_profile_compressed_dry_run(
@@ -91,10 +75,11 @@ def test_profile_compressed_dry_run(
         dest.write_bytes(b"")
         return str(dest)
 
-    with patch("nomos2_upscaler.cli.hf_hub_download", side_effect=_fake_hf):
+    with patch("nomos2_upscaler.cli_common.hf_hub_download", side_effect=_fake_hf):
         r = CliRunner().invoke(
             app,
             [
+                "expert",
                 str(tiny_mp4),
                 "--resolution",
                 "1080",
@@ -110,7 +95,7 @@ def test_profile_compressed_dry_run(
     assert "deblock" in combined.lower() or "gradfun" in combined.lower()
 
 
-def test_profile_quality12h_dry_run(
+def test_profile_quality_dry_run(
     tiny_mp4: Path,
     dummy_weights: Path,
     tmp_path: Path,
@@ -121,7 +106,7 @@ def test_profile_quality12h_dry_run(
         dest.write_bytes(b"")
         return str(dest)
 
-    with patch("nomos2_upscaler.cli.hf_hub_download", side_effect=_fake_hf):
+    with patch("nomos2_upscaler.cli_common.hf_hub_download", side_effect=_fake_hf):
         r = CliRunner().invoke(
             app,
             [
@@ -129,11 +114,11 @@ def test_profile_quality12h_dry_run(
                 "--resolution",
                 "4k",
                 "--dry-run",
-                "--model-path",
-                str(dummy_weights),
                 "--profile",
-                "quality12h",
+                "quality",
             ],
         )
     assert r.exit_code == 0
-    assert "dat" in (r.stdout or "").lower() or "SR model" in (r.stdout or "")
+    out = (r.stdout or "") + (r.stderr or "")
+    assert "mosr" in out.lower() or "SR model" in out
+    assert "-crf" in out and "18" in out

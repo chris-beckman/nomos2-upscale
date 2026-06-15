@@ -8,7 +8,6 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections import deque
 from pathlib import Path
 from typing import Literal
 
@@ -18,6 +17,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 
 from nomos2_upscaler.delivery_profiles import build_ffmpeg_video_encoder_args, resolve_video_settings
 from nomos2_upscaler.detail_enhance import apply_detail_enhance
+from nomos2_upscaler.restore_detail import RestoreDetailMode, restore_detail_scale
 from nomos2_upscaler.temporal_fuse import TemporalMode, apply_temporal_fuse, resolve_temporal_mode
 from nomos2_upscaler.ffmpeg_exec import (
     check_ffmpeg_version,
@@ -26,16 +26,24 @@ from nomos2_upscaler.ffmpeg_exec import (
     tail_stderr,
     write_log,
 )
+from nomos2_upscaler.compression_assess import assess_compression
 from nomos2_upscaler.ffprobe import VideoProbe, fps_as_filter_fraction, probe_video
 from nomos2_upscaler.model_loader import apply_model_dtype, load_restoration_model, load_sr_model
-from nomos2_upscaler.progress_eta import FramePaceColumn, RollingEtaColumn
+from nomos2_upscaler.progress_eta import (
+    FramePaceColumn,
+    PaceTracker,
+    RollingEtaColumn,
+    format_status_line,
+    progress_total,
+)
+from nomos2_upscaler.device import device_accelerator, gpu_backend_label, pick_device
 from nomos2_upscaler.run_metrics import (
     FrameMetrics,
     MetricsLogger,
     RunContext,
-    cuda_vram_snapshot,
-    cuda_vram_total_mb,
-    reset_cuda_peak,
+    gpu_vram_snapshot,
+    gpu_vram_total_mb,
+    reset_gpu_peak,
 )
 from nomos2_upscaler.tiling import (
     ResizeMode,
@@ -51,10 +59,14 @@ from nomos2_upscaler.messages import (
     format_stage_split,
     format_startup_gpu,
     pace_advisory,
-    quality12h_hint,
+    quality_profile_hint,
     suppress_known_rocm_warnings,
 )
-from nomos2_upscaler.vram_calibrate import CalibrationResult, calibrate_vram
+from nomos2_upscaler.vram_calibrate import (
+    CalibrationResult,
+    calibrate_vram,
+    warmup_gpu_models,
+)
 
 suppress_known_rocm_warnings()
 
@@ -64,18 +76,12 @@ RestoreMode = Literal["fbcnn", "off"]
 
 CAP_HEIGHT = {"1080": 1080, "1440": 1440, "4k": 2160}
 
-# Opinionated defaults: fewer tile forwards on large frames when VRAM allows; OOM path still halves.
 DEFAULT_LR_TILE_SIZE = 1024
 DEFAULT_TILE_PAD = 48
 
 SCENE_CUT_DEFAULT = 0.12
-# Slightly higher blend softens motion edges without disabling temporal stability.
 TEMPORAL_BLEND_DEFAULT = 0.14
 RESIZE_MODE_DEFAULT: ResizeMode = "area"
-
-# Edge recovery on LR frames after FBCNN (before 4× SR); post-SR detail is off by default.
-RESTORE_DETAIL_SCALE = 0.55
-
 
 CleanupLevel = Literal["off", "light", "full"]
 
@@ -86,19 +92,26 @@ def _resolve_cleanup_levels(
     deband: bool,
     deblock: bool,
     clean_source: bool,
+    auto_assessment: object | None = None,
 ) -> tuple[CleanupLevel, CleanupLevel]:
-    """Return (deband_level, deblock_level) for decode vf."""
     if clean_source:
         return "full", "full"
-    deband_lvl: CleanupLevel = "full" if deband else "off"
-    deblock_lvl: CleanupLevel = "full" if deblock else "off"
-    if restore_on and deband_lvl == "off" and deblock_lvl == "off":
+    if deband or deblock:
+        deband_lvl: CleanupLevel = "full" if deband else "off"
+        deblock_lvl: CleanupLevel = "full" if deblock else "off"
+        return deband_lvl, deblock_lvl
+    if auto_assessment is not None:
+        deband_lvl = getattr(auto_assessment, "deband", "off")
+        deblock_lvl = getattr(auto_assessment, "deblock", "off")
+        if restore_on and deband_lvl == "off" and deblock_lvl == "off":
+            return "light", "light"
+        return deband_lvl, deblock_lvl  # type: ignore[return-value]
+    if restore_on:
         return "light", "light"
-    return deband_lvl, deblock_lvl
+    return "off", "off"
 
 
 def _source_cleanup_vf(*, deband: CleanupLevel, deblock: CleanupLevel) -> str:
-    """Decode filters for compressed sources (before rgb24)."""
     parts: list[str] = []
     if deblock != "off":
         block = 5 if deblock == "light" else 6
@@ -122,7 +135,7 @@ def _build_decode_vf(
 ) -> str:
     fps_seg = f",fps={fps_str}"
     cleanup_seg = _source_cleanup_vf(deband=deband, deblock=deblock)
-    # yuv420p step lets deblock/gradfun run on luma before SR (source artifact cleanup).
+    # gradfun/deblock require YUV; rgb24 is only after cleanup.
     if use_zscale:
         return (
             "zscale=matrixin=bt709:primariesin=bt709:transferin=bt709:rangein=tv:"
@@ -201,16 +214,6 @@ def _mux_command(
     return base
 
 
-def _pick_device(name: Literal["auto", "cpu", "cuda"]) -> torch.device:
-    if name == "cpu":
-        return torch.device("cpu")
-    if name == "cuda":
-        if not torch.cuda.is_available():
-            raise RuntimeError("CUDA/HIP requested but torch.cuda.is_available() is False")
-        return torch.device("cuda")
-    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-
 def _pick_dtype(
     device: torch.device,
     *,
@@ -236,6 +239,8 @@ def _pick_dtype(
         supported = getattr(torch.cuda, "is_bf16_supported", None)
         if supported is not None and supported():
             return torch.bfloat16
+    if device.type == "mps":
+        return torch.float32
     return torch.float32
 
 
@@ -268,8 +273,9 @@ class UpscaleConfig:
         "deband",
         "deblock",
         "clean_source",
+        "auto_source_cleanup",
+        "restore_detail",
         "eight_bit_encode",
-        "no_temporal_blend",
         "temporal",
         "temporal_blend",
         "scene_cut_threshold",
@@ -281,8 +287,8 @@ class UpscaleConfig:
         "metrics_log",
         "metrics_every",
         "calibrate_only",
-        "max_hours",
         "auto_tile_size",
+        "skip_vram_probe",
     )
 
     def __init__(
@@ -292,7 +298,7 @@ class UpscaleConfig:
         output_path: Path,
         resolution: Resolution,
         quality: Quality = "balanced",
-        device: Literal["auto", "cpu", "cuda"] = "auto",
+        device: Literal["auto", "cpu", "cuda", "mps"] = "auto",
         compat_h264: bool = False,
         dry_run: bool = False,
         model_path: Path | None = None,
@@ -315,8 +321,9 @@ class UpscaleConfig:
         deband: bool = False,
         deblock: bool = False,
         clean_source: bool = False,
+        auto_source_cleanup: bool = True,
+        restore_detail: RestoreDetailMode = "light",
         eight_bit_encode: bool = False,
-        no_temporal_blend: bool = False,
         temporal: TemporalMode = "unified",
         temporal_blend: float = TEMPORAL_BLEND_DEFAULT,
         scene_cut_threshold: float = SCENE_CUT_DEFAULT,
@@ -328,8 +335,8 @@ class UpscaleConfig:
         metrics_log: Path | None = None,
         metrics_every: int = 60,
         calibrate_only: bool = False,
-        max_hours: float | None = None,
         auto_tile_size: bool = True,
+        skip_vram_probe: bool = False,
     ) -> None:
         self.input_path = input_path
         self.output_path = output_path
@@ -358,8 +365,9 @@ class UpscaleConfig:
         self.deband = deband or clean_source
         self.deblock = deblock or clean_source
         self.clean_source = clean_source
+        self.auto_source_cleanup = auto_source_cleanup
+        self.restore_detail = restore_detail
         self.eight_bit_encode = eight_bit_encode
-        self.no_temporal_blend = no_temporal_blend
         self.temporal = temporal
         self.temporal_blend = temporal_blend
         self.scene_cut_threshold = scene_cut_threshold
@@ -371,8 +379,8 @@ class UpscaleConfig:
         self.metrics_log = metrics_log
         self.metrics_every = metrics_every
         self.calibrate_only = calibrate_only
-        self.max_hours = max_hours
         self.auto_tile_size = auto_tile_size
+        self.skip_vram_probe = skip_vram_probe
 
 
 def run_upscale(
@@ -392,7 +400,7 @@ def run_upscale(
     if cfg.output_fps:
         fps_num, fps_den = _parse_fps_arg(cfg.output_fps)
 
-    tmode = resolve_temporal_mode(temporal=cfg.temporal, no_temporal_blend=cfg.no_temporal_blend)
+    tmode = resolve_temporal_mode(temporal=cfg.temporal)
 
     fps_str = fps_as_filter_fraction(fps_num, fps_den)
     cap_h = CAP_HEIGHT[cfg.resolution]
@@ -411,11 +419,26 @@ def run_upscale(
     gop_args = build_ffmpeg_video_encoder_args(vset, fps_num, fps_den)
 
     use_zscale = (not cfg.legacy_709_decode) and probe_zscale_available(cfg.ffmpeg)
+    use_auto_cleanup = (
+        cfg.auto_source_cleanup
+        and not cfg.clean_source
+        and not cfg.deband
+        and not cfg.deblock
+    )
+    compression = assess_compression(probe) if use_auto_cleanup else None
+    if compression is not None:
+        bpp = compression.bits_per_pixel_frame
+        bpp_s = f"{bpp:.3f} bpp/frame" if bpp is not None else "bitrate unknown"
+        console.print(
+            f"[dim]Source cleanup (auto): deband={compression.deband}, "
+            f"deblock={compression.deblock} — {compression.reason}; {bpp_s}[/dim]"
+        )
     deband_lvl, deblock_lvl = _resolve_cleanup_levels(
         restore_on=cfg.restore != "off",
         deband=cfg.deband,
         deblock=cfg.deblock,
         clean_source=cfg.clean_source,
+        auto_assessment=compression,
     )
     decode_vf = _build_decode_vf(
         fps_str,
@@ -509,7 +532,8 @@ def run_upscale(
         console.print(
             f"Decode: {'zscale' if use_zscale else 'scale'} 709 TV→PC{cleanup_note} | "
             f"Temporal: {tmode} (blend {cfg.temporal_blend:g}, scene gate {cfg.scene_cut_threshold:g}) | "
-            f"Detail: {'on' if cfg.detail_enhance else 'off'}"
+            f"Detail: {'on' if cfg.detail_enhance else 'off'} | "
+            f"pre-SR detail: {cfg.restore_detail}"
         )
         if xp_note:
             console.print(f"libx265 -x265-params: {xp_note}")
@@ -519,23 +543,23 @@ def run_upscale(
     partial_video = tmp_dir / "video_only.mp4"
     metrics: MetricsLogger | None = None
     try:
-        device = _pick_device(cfg.device)
+        device = pick_device(cfg.device)
         dtype = _pick_dtype(device, fp16=cfg.fp16, bf16=cfg.bf16, force_fp32=cfg.force_fp32)
-        gpu_name = ""
-        vram_total = cuda_vram_total_mb()
-        if device.type != "cuda":
+        raw_name = ""
+        vram_total = gpu_vram_total_mb()
+        if not device_accelerator(device):
             console.print(
                 "[bold red]CPU inference[/bold red] — expect ~10–50× slower than GPU. "
-                "Use [bold]--device cuda[/bold] with ROCm/CUDA PyTorch "
-                "(Docker: ./scripts/docker-upscale.sh with /dev/kfd and /dev/dri)."
+                "Use [bold]--device cuda[/bold] (NVIDIA/AMD) or [bold]mps[/bold] (Apple Silicon)."
             )
         else:
-            gpu_name = torch.cuda.get_device_name(0) if torch.cuda.device_count() else "cuda"
+            if device.type == "cuda" and torch.cuda.device_count():
+                raw_name = torch.cuda.get_device_name(0)
+            backend = gpu_backend_label(device, raw_name=raw_name)
             console.print(
                 format_startup_gpu(
-                    device=str(device),
+                    backend_label=backend,
                     dtype=dtype,
-                    gpu_name=gpu_name,
                     vram_mb=vram_total,
                     preset=cfg.preset,
                     restore=cfg.restore,
@@ -620,7 +644,24 @@ def run_upscale(
         tile_lr = cfg.tile_size if cfg.tile_size is not None else DEFAULT_LR_TILE_SIZE
 
         calibration: CalibrationResult | None = None
-        if device.type == "cuda":
+
+        def _stage(msg: str) -> None:
+            console.print(f"[dim]{msg}[/dim]", highlight=False)
+            if getattr(console.file, "flush", None):
+                console.file.flush()
+
+        run_vram_probe = (
+            device.type == "cuda"
+            and not cfg.skip_vram_probe
+            and (cfg.calibrate_only or cfg.auto_tile_size)
+        )
+        if run_vram_probe:
+            warmup_gpu_models(
+                device=device,
+                sr_forward=sr_forward,
+                restore_forward=restore_forward if restore_model is not None else None,
+                on_stage=_stage,
+            )
             calibration = calibrate_vram(
                 lr_h=probe.height,
                 lr_w=probe.width,
@@ -630,7 +671,14 @@ def run_upscale(
                 device=device,
                 default_tile_lr=tile_lr,
                 overlap_lr=overlap_lr,
+                on_stage=_stage,
             )
+        elif device.type == "cuda" and not cfg.calibrate_only:
+            if cfg.skip_vram_probe or not cfg.auto_tile_size:
+                console.print(
+                    "[dim]VRAM probe skipped "
+                    "(--skip-vram-probe or explicit --tile-size)[/dim]"
+                )
             applied_auto = False
             if calibration is not None and cfg.auto_tile_size and cfg.tile_size is None:
                 new_tile = min(DEFAULT_LR_TILE_SIZE, calibration.recommended_tile_lr)
@@ -647,7 +695,7 @@ def run_upscale(
                 )
                 if note:
                     console.print(f"[dim]{note}[/dim]")
-            qhint = quality12h_hint(
+            qhint = quality_profile_hint(
                 calibration=calibration,
                 preset=cfg.preset,
                 restore=cfg.restore,
@@ -736,7 +784,7 @@ def run_upscale(
 
         run_ctx = RunContext(
             device=str(device),
-            device_name=gpu_name or str(device),
+            device_name=raw_name or str(device),
             dtype=str(dtype).replace("torch.", ""),
             preset=cfg.preset,
             restore=cfg.restore,
@@ -759,17 +807,25 @@ def run_upscale(
 
         prev_hr: torch.Tensor | None = None
         prev_lr: torch.Tensor | None = None
-        frame_wall_s: deque[float] = deque(maxlen=24)
+        pace_tracker = PaceTracker(skip_first=2, min_warmup=8)
         last_fm: FrameMetrics | None = None
+        live_progress = console.is_terminal
+        if not live_progress:
+            console.print(
+                "[dim]stderr is not a TTY — no live progress bar; "
+                "plain status every 60 frames[/dim]"
+            )
 
         with Progress(
             TextColumn("[progress.description]{task.description}"),
             BarColumn(),
             TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
             MofNCompleteColumn(),
-            RollingEtaColumn(frame_wall_s),
-            FramePaceColumn(frame_wall_s),
+            RollingEtaColumn(pace_tracker),
+            FramePaceColumn(pace_tracker),
             console=console,
+            refresh_per_second=4,
+            disable=not live_progress,
         ) as progress:
             task = progress.add_task("Upscaling", total=est_frames)
             count = 0
@@ -792,7 +848,7 @@ def run_upscale(
                 tr_r_n, tr_s_n = 1, 1
                 with torch.inference_mode():
                     if restore_model is not None:
-                        reset_cuda_peak()
+                        reset_gpu_peak(device.type)
                         t_r0 = time.perf_counter()
                         t, tr_r = upscale_with_oom_retry(
                             restore_forward,
@@ -805,16 +861,18 @@ def run_upscale(
                         )
                         restore_s = time.perf_counter() - t_r0
                         t = t.clamp(0.0, 1.0)
-                        t = apply_detail_enhance(
-                            t,
-                            enabled=True,
-                            strength_scale=RESTORE_DETAIL_SCALE,
-                        )
+                        rd_scale = restore_detail_scale(cfg.restore_detail)
+                        if rd_scale > 0.0:
+                            t = apply_detail_enhance(
+                                t,
+                                enabled=True,
+                                strength_scale=rd_scale,
+                            )
                         tr_r_path, tr_r_tile, tr_r_n = tr_r.path, tr_r.tile_lr, tr_r.num_tiles
                         if device.type == "cuda":
                             torch.cuda.empty_cache()
                     curr_lr = t
-                    reset_cuda_peak()
+                    reset_gpu_peak(device.type)
                     t_sr0 = time.perf_counter()
                     hr, tr_s = upscale_with_oom_retry(
                         sr_forward,
@@ -862,10 +920,14 @@ def run_upscale(
                 if device.type == "cuda":
                     torch.cuda.synchronize()
                 wall_s = time.perf_counter() - t0
-                alloc, reserved, peak = cuda_vram_snapshot()
-                frame_wall_s.append(wall_s)
+                alloc, reserved, peak = gpu_vram_snapshot()
+                pace_tracker.record(wall_s)
                 count += 1
-                progress.update(task, completed=min(count, est_frames))
+                progress.update(
+                    task,
+                    completed=count,
+                    total=progress_total(est_frames=est_frames, completed=count),
+                )
                 last_fm = FrameMetrics(
                     frame=count,
                     wall_s=wall_s,
@@ -893,13 +955,27 @@ def run_upscale(
                         highlight=False,
                         markup=False,
                     )
-                if count == 10 and frame_wall_s:
-                    avg10 = sum(frame_wall_s) / len(frame_wall_s)
-                    proj_h = avg10 * est_frames / 3600.0
+                if not live_progress and (
+                    count == 1 or count == 10 or (count > 10 and count % 60 == 0)
+                ):
+                    console.print(
+                        format_status_line(
+                            completed=count,
+                            est_frames=est_frames,
+                            tracker=pace_tracker,
+                        ),
+                        highlight=False,
+                        markup=False,
+                    )
+                pace_avg = pace_tracker.average_s()
+                if pace_avg is not None and (
+                    count == 10 or (count > 10 and count % 60 == 0)
+                ):
+                    proj_h = pace_avg * est_frames / 3600.0
                     progress.console.print(
                         format_pace_line(
                             frames_sampled=count,
-                            avg_s=avg10,
+                            avg_s=pace_avg,
                             est_frames=est_frames,
                             last=last_fm,
                         ),
@@ -907,13 +983,12 @@ def run_upscale(
                         markup=False,
                     )
                     note = pace_advisory(
-                        avg_s=avg10,
+                        avg_s=pace_avg,
                         proj_h=proj_h,
-                        device_is_cuda=device.type == "cuda",
+                        device_is_gpu=device_accelerator(device),
                         preset=cfg.preset,
                         restore=cfg.restore,
                         last=last_fm,
-                        max_hours=cfg.max_hours,
                     )
                     if last_fm is not None:
                         progress.console.print(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from typing import Literal
 
 import torch
@@ -12,16 +11,12 @@ TemporalMode = Literal["unified", "fast", "off"]
 
 
 def _rgb_to_gray(x: torch.Tensor) -> torch.Tensor:
-    """x: (1,3,H,W) float. Return (1,1,H,W) luminance."""
     r, g, b = x[:, 0:1], x[:, 1:2], x[:, 2:3]
     return 0.299 * r + 0.587 * g + 0.114 * b
 
 
 def _estimate_global_shift_lr(prev_lr: torch.Tensor, curr_lr: torch.Tensor, *, max_shift: int = 24) -> tuple[int, int]:
-    """
-    Integer (dx, dy) in LR pixels: best shift to align prev toward curr (prev shifted by (-dx,-dy) matches curr).
-    Coarse search on downscaled grayscale for speed.
-    """
+    """Integer (dx, dy) in LR pixels; prev shifted by (-dx,-dy) best matches curr."""
     _, _, H, W = prev_lr.shape
     sh = max(32, min(H, 96))
     sw = max(32, min(W, 96))
@@ -62,11 +57,6 @@ def apply_temporal_fuse(
     temporal_blend: float,
     scale_hw: tuple[float, float],
 ) -> torch.Tensor:
-    """
-    curr_hr, prev_hr: (1,3,H,W) float [0,1] on same device.
-    curr_lr, prev_lr: (1,3,h,w) LR tensors for motion (unified only).
-    scale_hw: (hr_h / lr_h, hr_w / lr_w) for mapping LR shift to HR pixels.
-    """
     if mode == "off" or prev_hr is None:
         return curr_hr
 
@@ -81,7 +71,6 @@ def apply_temporal_fuse(
     if mode == "fast":
         return curr_hr * (1.0 - tb) + prev_hr * tb
 
-    # unified: LR shift + warped blend with confidence
     if prev_lr is None:
         return curr_hr * (1.0 - tb) + prev_hr * tb
 
@@ -89,7 +78,7 @@ def apply_temporal_fuse(
     sh, sw = scale_hw
     dx_h = int(round(dx * sw))
     dy_h = int(round(dy * sh))
-    # Clamp rolls to avoid huge rolls on bad estimates
+    # bad shift estimates can wrap the whole frame on torch.roll
     _, _, Hh, Wh = curr_hr.shape
     dx_h = max(-Wh + 1, min(Wh - 1, dx_h))
     dy_h = max(-Hh + 1, min(Hh - 1, dy_h))
@@ -98,23 +87,10 @@ def apply_temporal_fuse(
     conf = match.clamp(0.0, 1.0)
 
     lr_motion = (curr_lr - prev_lr).abs().mean()
-    # High LR motion -> reduce temporal pull (gate in [0,1], higher motion -> lower gate)
     motion_gate = (lr_motion / (lr_motion + 0.04)).clamp(0.0, 1.0)
     eff = tb * conf * (1.0 - motion_gate)
     return curr_hr * (1.0 - eff) + warped * eff
 
 
-def resolve_temporal_mode(
-    *,
-    temporal: TemporalMode,
-    no_temporal_blend: bool,
-) -> TemporalMode:
-    if no_temporal_blend:
-        warnings.warn(
-            "--no-temporal-blend is deprecated; use --temporal off (or --temporal fast). "
-            "Treating as --temporal off for this run.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
-        return "off"
+def resolve_temporal_mode(*, temporal: TemporalMode) -> TemporalMode:
     return temporal

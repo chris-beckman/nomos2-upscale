@@ -29,7 +29,6 @@ class VideoEncodeSettings:
 
 
 def default_x265_params(quality: Quality) -> str:
-    """Conservative perceptual tuning for libx265."""
     if quality == "fast":
         return "psy-rd=1.5:psy-rdoq=1.0:aq-mode=3"
     if quality == "archive":
@@ -67,9 +66,8 @@ def _x265_preset(quality: Quality, tier: HeightTier) -> str:
         return "medium"
     if quality == "archive":
         return "veryslow"
-    # 4K+ output: medium keeps CRF quality but cuts encode wall time vs slow (common bottleneck).
     if quality == "balanced" and tier == HeightTier.H2160:
-        return "medium"
+        return "medium"  # vs slow: less encode wall time at 4K
     return "slow"
 
 

@@ -41,7 +41,6 @@ def probe_libx265_available(ffmpeg_bin: str = "ffmpeg") -> bool:
 
 
 def probe_zscale_available(ffmpeg_bin: str = "ffmpeg") -> bool:
-    """True if libavfilter zscale is available (709 limited→full decode path)."""
     proc = subprocess.run(
         [ffmpeg_bin, "-hide_banner", "-filters"],
         capture_output=True,
@@ -96,7 +95,6 @@ def run_sync(
     cwd: Path | None = None,
     log_path: Path | None = None,
 ) -> None:
-    """Run ffmpeg/ffprobe to completion; raise with tail + full log on failure."""
     lines: list[str] = []
 
     def _tee(line: str) -> None:

@@ -21,7 +21,6 @@ class TilingResult:
 
 
 def count_tiles(H: int, W: int, tile_size: int, overlap_lr: int) -> int:
-    """Number of LR tiles in the grid (matches upscale_tiled loops)."""
     if tile_size <= overlap_lr:
         raise ValueError("tile_size must exceed overlap_lr")
     if H < 2 or W < 2:
@@ -72,7 +71,6 @@ def resize_to_hw(
     *,
     mode: ResizeMode = "area",
 ) -> torch.Tensor:
-    """Resize (1,3,H,W) in [0,1] to exact height/width. Prefers area when shrinking."""
     _, _, h, w = hr.shape
     if h == out_h and w == out_w:
         return hr
@@ -92,10 +90,6 @@ def upscale_tiled(
     overlap_lr: int,
     device: torch.device,
 ) -> torch.Tensor:
-    """
-    lr: (1,3,H,W) float32 [0,1] on device
-    Returns (1,3,H*scale,W*scale) on device.
-    """
     _, _, H, W = lr.shape
     if tile_size <= overlap_lr:
         raise ValueError("tile_size must exceed overlap_lr")
@@ -148,9 +142,8 @@ def upscale_with_oom_retry(
     overlap_lr: int,
     device: torch.device,
 ) -> tuple[torch.Tensor, TilingResult]:
-    """Try full-frame forward first; on OOM use tiled path with halving tile."""
     _, _, H, W = lr.shape
-    oom_types = (torch.cuda.OutOfMemoryError, MemoryError)
+    oom_types = (torch.OutOfMemoryError, MemoryError)
     try:
         with torch.inference_mode():
             out = forward(lr)
@@ -190,7 +183,6 @@ def downscale_max_height(
     *,
     mode: ResizeMode = "area",
 ) -> torch.Tensor:
-    """hr (1,3,H,W) in [0,1]. If H>max_height, scale preserving aspect so height==max_height."""
     _, _, h, w = hr.shape
     if h <= max_height:
         return hr
@@ -200,7 +192,6 @@ def downscale_max_height(
 
 
 def effective_tile_pad(lr_max_dim: int, default_pad: int) -> int:
-    """Smaller overlap on modest LR frames (720p-class) to cut tile count."""
     if lr_max_dim <= 1280:
         return min(default_pad, 32)
     return default_pad

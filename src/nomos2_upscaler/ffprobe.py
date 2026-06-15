@@ -18,6 +18,8 @@ class VideoProbe:
     duration_sec: float
     audio_codec: str | None
     audio_channels: int
+    codec_name: str | None = None
+    bit_rate: int | None = None
 
 
 def _parse_rational(s: str) -> tuple[int, int]:
@@ -37,9 +39,9 @@ def probe_video(path: Path, ffprobe_bin: str = "ffprobe") -> VideoProbe:
         "-select_streams",
         "v:0",
         "-show_entries",
-        "stream=width,height,avg_frame_rate,codec_type",
+        "stream=width,height,avg_frame_rate,codec_name,bit_rate",
         "-show_entries",
-        "format=duration",
+        "format=duration,bit_rate",
         "-of",
         "json",
         str(path),
@@ -56,8 +58,11 @@ def probe_video(path: Path, ffprobe_bin: str = "ffprobe") -> VideoProbe:
     fps_num, fps_den = _parse_rational(st.get("avg_frame_rate", "25/1"))
     fmt = data.get("format") or {}
     dur = float(fmt.get("duration", 0) or 0)
+    codec_name = st.get("codec_name")
+    stream_br = _parse_bit_rate(st.get("bit_rate"))
+    format_br = _parse_bit_rate(fmt.get("bit_rate"))
+    bit_rate = stream_br or format_br
 
-    # Audio on first audio stream (separate ffprobe call for simplicity)
     acodec, ach = _probe_audio(path, ffprobe_bin)
     return VideoProbe(
         width=w,
@@ -67,7 +72,19 @@ def probe_video(path: Path, ffprobe_bin: str = "ffprobe") -> VideoProbe:
         duration_sec=dur,
         audio_codec=acodec,
         audio_channels=ach,
+        codec_name=str(codec_name) if codec_name else None,
+        bit_rate=bit_rate,
     )
+
+
+def _parse_bit_rate(value: object) -> int | None:
+    if value is None:
+        return None
+    try:
+        br = int(value)
+    except (TypeError, ValueError):
+        return None
+    return br if br > 0 else None
 
 
 def _probe_audio(path: Path, ffprobe_bin: str) -> tuple[str | None, int]:
