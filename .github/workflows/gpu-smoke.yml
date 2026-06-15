@@ -1,0 +1,18 @@
+name: GPU smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 0"
+
+jobs:
+  nvidia-smoke:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: GPU smoke (self-hosted / labeled runners)
+        run: |
+          echo "Run on a runner with label nvidia-gpu when available:"
+          echo "  nomos2-upscale samples/sample_short.mp4 --resolution 1080 --benchmark-frames 5"
+          echo "Skipping on ubuntu-latest (no GPU)."
