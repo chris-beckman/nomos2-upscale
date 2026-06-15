@@ -7,7 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from nomos2_upscale.cli import app
-from tests.conftest import cli_output, make_fake_hf_hub_download
+from helpers import cli_output, make_fake_hf_hub_download
 
 
 @pytest.fixture
