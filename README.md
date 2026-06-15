@@ -4,6 +4,8 @@ This project is intended to provide an open source option for quality AI upscali
 
 GPU-accelerated **per-frame** video super-resolution using [Nomos2](https://huggingface.co/Phips) checkpoints (MoSR / DAT) via [spandrel](https://github.com/chaiNNer-org/spandrel), FFmpeg decode/encode, and HEVC-first delivery defaults.
 
+Independent project; not affiliated with Philip Hofmann (Phips) or [neosr](https://github.com/muslll/neosr).
+
 ## Platforms
 
 | Platform | Install | GPU |
