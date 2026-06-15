@@ -6,7 +6,7 @@ import warnings
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from nomos2_upscaler.run_metrics import FrameMetrics
+    from nomos2_upscale.run_metrics import FrameMetrics
 
 
 def suppress_known_rocm_warnings() -> None:

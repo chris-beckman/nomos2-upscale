@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from nomos2_upscaler.config import RESTORE_PRESETS
+from nomos2_upscale.config import RESTORE_PRESETS
 
 
 def test_restore_presets_fbcnn() -> None:

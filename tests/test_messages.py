@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from nomos2_upscaler.messages import (
+from nomos2_upscale.messages import (
     pace_advisory,
     quality_profile_hint,
     suppress_known_rocm_warnings,

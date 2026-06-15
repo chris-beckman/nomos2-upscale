@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from nomos2_upscaler.restore_detail import parse_restore_detail, restore_detail_scale
+from nomos2_upscale.restore_detail import parse_restore_detail, restore_detail_scale
 
 
 def test_restore_detail_scales() -> None:

@@ -4,7 +4,7 @@ import shutil
 
 import pytest
 
-from nomos2_upscaler.ffprobe import probe_video
+from nomos2_upscale.ffprobe import probe_video
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="ffprobe not installed")

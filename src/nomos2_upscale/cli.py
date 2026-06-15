@@ -11,16 +11,16 @@ import typer
 from rich.console import Console
 from typer.core import TyperGroup
 
-from nomos2_upscaler.cli_calibrate import register_calibrate
-from nomos2_upscaler.cli_common import (
+from nomos2_upscale.cli_calibrate import register_calibrate
+from nomos2_upscale.cli_common import (
     build_config,
     parse_device,
     resolve_restore_weights,
     resolve_weights,
 )
-from nomos2_upscaler.cli_expert import register_expert
-from nomos2_upscaler.messages import suppress_known_rocm_warnings
-from nomos2_upscaler.pipeline import run_upscale
+from nomos2_upscale.cli_expert import register_expert
+from nomos2_upscale.messages import suppress_known_rocm_warnings
+from nomos2_upscale.pipeline import run_upscale
 
 suppress_known_rocm_warnings()
 
@@ -57,7 +57,7 @@ class Nomos2Group(TyperGroup):
 
 def _version_callback(value: bool) -> None:
     if value:
-        typer.echo(importlib.metadata.version("nomos2-upscaler"))
+        typer.echo(importlib.metadata.version("nomos2-upscale"))
         raise typer.Exit()
 
 
@@ -67,7 +67,7 @@ app = typer.Typer(
     add_completion=False,
     rich_markup_mode="rich",
     no_args_is_help=True,
-    help="GPU-accelerated video upscaler using Nomos2 (4×) and FFmpeg.",
+    help="GPU-accelerated video super-resolution using Nomos2 (4×) and FFmpeg.",
     epilog="Examples:\n  nomos2-upscale video.mp4 --resolution 4k\n  nomos2-upscale expert video.mp4 --resolution 4k --preset dat",
 )
 

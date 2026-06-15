@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from nomos2_upscaler.progress_eta import (
+from nomos2_upscale.progress_eta import (
     PaceTracker,
     RollingEtaColumn,
     format_hms,

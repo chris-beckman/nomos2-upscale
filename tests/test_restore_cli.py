@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 from typer.testing import CliRunner
 
-from nomos2_upscaler.cli import app
+from nomos2_upscale.cli import app
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def test_dry_run_default_restore_mocked(
         dest.write_bytes(b"")
         return str(dest)
 
-    with patch("nomos2_upscaler.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
         r = CliRunner().invoke(
             app,
             [
@@ -75,7 +75,7 @@ def test_profile_compressed_dry_run(
         dest.write_bytes(b"")
         return str(dest)
 
-    with patch("nomos2_upscaler.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
         r = CliRunner().invoke(
             app,
             [
@@ -106,7 +106,7 @@ def test_profile_quality_dry_run(
         dest.write_bytes(b"")
         return str(dest)
 
-    with patch("nomos2_upscaler.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
         r = CliRunner().invoke(
             app,
             [

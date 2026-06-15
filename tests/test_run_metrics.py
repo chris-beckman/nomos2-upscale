@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from nomos2_upscaler.run_metrics import FrameMetrics, build_summary
+from nomos2_upscale.run_metrics import FrameMetrics, build_summary
 
 
 def test_build_summary_empty() -> None:

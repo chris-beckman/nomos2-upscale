@@ -1,6 +1,6 @@
 services:
   nomos2-upscale:
-    image: ${NOMOS2_IMAGE:-nomos2-upscaler:rocm}
+    image: ${NOMOS2_IMAGE:-nomos2-upscale:rocm}
     build:
       context: ..
       dockerfile: docker/Dockerfile.rocm

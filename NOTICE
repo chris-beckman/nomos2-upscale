@@ -1,5 +1,5 @@
-nomos2-upscaler
-Copyright 2025 nomos2-upscaler contributors
+nomos2-upscale
+Copyright 2025 nomos2-upscale contributors
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this software except in compliance with the License.
@@ -8,7 +8,7 @@ You may obtain a copy of the License at
     http://www.apache.org/licenses/LICENSE-2.0
 
 This NOTICE file lists third-party components used by or with this project.
-Those components are licensed separately from the nomos2-upscaler source code.
+Those components are licensed separately from the nomos2-upscale source code.
 
 ================================================================================
 Model weights (downloaded at runtime; not included in this repository)
@@ -44,7 +44,7 @@ typer, rich, numpy — permissive open-source licenses per their respective proj
 FFmpeg (external binary; not linked into Python code)
 ================================================================================
 
-When installed via pip, nomos2-upscaler invokes ffmpeg and ffprobe from the
+When installed via pip, nomos2-upscale invokes ffmpeg and ffprobe from the
 user's PATH. Default encode settings prefer libx265 when available; x264/x265
 licensing depends on how the user's FFmpeg was built.
 
@@ -52,7 +52,7 @@ Docker images bundle static FFmpeg binaries from:
   https://johnvansickle.com/ffmpeg/
 Those static builds are licensed under GNU General Public License version 3
 (GPLv3). Redistributing Docker images that include those binaries must comply
-with GPLv3 (license text, source offer, etc.). The nomos2-upscaler Python
+with GPLv3 (license text, source offer, etc.). The nomos2-upscale Python
 source in this repository remains under Apache License 2.0.
 
 ================================================================================

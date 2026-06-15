@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from nomos2_upscaler.ffmpeg_exec import probe_zscale_available
+from nomos2_upscale.ffmpeg_exec import probe_zscale_available
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not on PATH")

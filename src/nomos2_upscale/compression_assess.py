@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from nomos2_upscaler.ffprobe import VideoProbe, fps_float
+from nomos2_upscale.ffprobe import VideoProbe, fps_float
 
 CleanupLevel = Literal["off", "light", "full"]
 

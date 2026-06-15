@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from nomos2_upscaler.pipeline import _pick_dtype
+from nomos2_upscale.pipeline import _pick_dtype
 
 
 def test_cpu_always_float32_unless_fp16() -> None:

@@ -12,7 +12,7 @@
 4. Build and run from WSL:
 
 ```bash
-docker build -f docker/Dockerfile.cuda -t nomos2-upscaler:cuda .
+docker build -f docker/Dockerfile.cuda -t nomos2-upscale:cuda .
 ./scripts/docker-run.sh /home/you/video.mp4 --resolution 1080 -o /home/you/out.mp4
 ```
 
@@ -22,14 +22,14 @@ We do not CI-test this path — please report issues with your WSL/Docker/NVIDIA
 
 | Dockerfile | Tag | GPU |
 |------------|-----|-----|
-| `docker/Dockerfile.cuda` | `nomos2-upscaler:cuda` | NVIDIA (`--gpus all`) |
-| `docker/Dockerfile.rocm` | `nomos2-upscaler:rocm` | AMD (`/dev/kfd`, `/dev/dri`) |
+| `docker/Dockerfile.cuda` | `nomos2-upscale:cuda` | NVIDIA (`--gpus all`) |
+| `docker/Dockerfile.rocm` | `nomos2-upscale:rocm` | AMD (`/dev/kfd`, `/dev/dri`) |
 
 ## Build
 
 ```bash
-docker build -f docker/Dockerfile.cuda -t nomos2-upscaler:cuda .
-docker build -f docker/Dockerfile.rocm -t nomos2-upscaler:rocm .
+docker build -f docker/Dockerfile.cuda -t nomos2-upscale:cuda .
+docker build -f docker/Dockerfile.rocm -t nomos2-upscale:rocm .
 ```
 
 ## Run

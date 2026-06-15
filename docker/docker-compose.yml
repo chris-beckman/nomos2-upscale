@@ -4,7 +4,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.rocm
-    image: nomos2-upscaler:rocm
+    image: nomos2-upscale:rocm
     devices:
       - /dev/kfd
       - /dev/dri
@@ -20,7 +20,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.cuda
-    image: nomos2-upscaler:cuda
+    image: nomos2-upscale:cuda
     deploy:
       resources:
         reservations:

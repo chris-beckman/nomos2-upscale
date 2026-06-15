@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from nomos2_upscaler.delivery_profiles import (
+from nomos2_upscale.delivery_profiles import (
     VideoEncodeSettings,
     build_ffmpeg_video_encoder_args,
     compute_gop,

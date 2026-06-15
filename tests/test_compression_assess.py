@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from nomos2_upscaler.compression_assess import assess_compression, bits_per_pixel_frame
-from nomos2_upscaler.ffprobe import VideoProbe, _parse_bit_rate
+from nomos2_upscale.compression_assess import assess_compression, bits_per_pixel_frame
+from nomos2_upscale.ffprobe import VideoProbe, _parse_bit_rate
 
 
 def test_parse_bit_rate() -> None:

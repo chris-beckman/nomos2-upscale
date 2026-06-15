@@ -8,13 +8,13 @@ from typing import Annotated, Optional
 import typer
 from rich.console import Console
 
-from nomos2_upscaler.cli_common import (
+from nomos2_upscale.cli_common import (
     build_config,
     parse_device,
     resolve_restore_weights,
     resolve_weights,
 )
-from nomos2_upscaler.pipeline import run_upscale
+from nomos2_upscale.pipeline import run_upscale
 
 
 def register_calibrate(app: typer.Typer) -> None:

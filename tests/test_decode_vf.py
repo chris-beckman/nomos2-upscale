@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from nomos2_upscaler.pipeline import (
+from nomos2_upscale.pipeline import (
     _build_decode_vf,
     _resolve_cleanup_levels,
     _source_cleanup_vf,

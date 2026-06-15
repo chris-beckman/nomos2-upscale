@@ -55,7 +55,7 @@ exit 0
         cwd=str(REPO_ROOT),
     )
     text = log.read_text(encoding="utf-8")
-    assert "nomos2-upscaler:rocm" in text
+    assert "nomos2-upscale:rocm" in text
     assert "/work/in/" in text
     assert "--device=/dev/kfd" in text
 
@@ -86,7 +86,7 @@ exit 0
         cwd=str(REPO_ROOT),
     )
     text = log.read_text(encoding="utf-8")
-    assert "nomos2-upscaler:cuda" in text
+    assert "nomos2-upscale:cuda" in text
     assert "--gpus" in text
     assert "--device=/dev/kfd" not in text
 

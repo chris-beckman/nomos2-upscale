@@ -8,11 +8,11 @@ from typing import Literal
 import typer
 from huggingface_hub import hf_hub_download
 
-from nomos2_upscaler.config import PRESETS, RESTORE_PRESETS
-from nomos2_upscaler.paths import default_output_path
-from nomos2_upscaler.pipeline import UpscaleConfig
-from nomos2_upscaler.profiles import ProfileOverrides, apply_profile
-from nomos2_upscaler.restore_detail import parse_restore_detail
+from nomos2_upscale.config import PRESETS, RESTORE_PRESETS
+from nomos2_upscale.paths import default_output_path
+from nomos2_upscale.pipeline import UpscaleConfig
+from nomos2_upscale.profiles import ProfileOverrides, apply_profile
+from nomos2_upscale.restore_detail import parse_restore_detail
 
 DeviceName = Literal["auto", "cpu", "cuda", "mps"]
 DtypeName = Literal["auto", "bf16", "fp16", "fp32"]

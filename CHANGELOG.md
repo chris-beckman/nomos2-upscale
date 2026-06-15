@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Project renamed **nomos2-upscaler → nomos2-upscale** (PyPI package, Docker tags, Python module `nomos2_upscale`).
 - Project license **MIT → Apache License 2.0**; expanded [NOTICE](NOTICE).
 - **`--profile quality`:** MoSR+FBCNN + archival encode (CRF 18, slow x265); DAT removed from profiles (`expert --preset dat` only).
 - **`--profile compressed`:** MoSR+FBCNN (was DAT) plus deband/deblock.

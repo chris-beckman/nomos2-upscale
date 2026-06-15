@@ -72,7 +72,7 @@ nomos2-upscale samples/sample_short.mp4 --resolution 1080 --device mps
 4. Build and run:
 
 ```bash
-docker build -f docker/Dockerfile.cuda -t nomos2-upscaler:cuda .
+docker build -f docker/Dockerfile.cuda -t nomos2-upscale:cuda .
 ./scripts/docker-run.sh /home/you/video.mp4 --resolution 1080 -o /home/you/out.mp4
 ```
 

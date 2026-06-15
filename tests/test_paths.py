@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from nomos2_upscaler.paths import default_output_path, resolution_tag
+from nomos2_upscale.paths import default_output_path, resolution_tag
 
 
 def test_resolution_tag() -> None:

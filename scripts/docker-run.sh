@@ -11,8 +11,8 @@ source "$SCRIPT_DIR/lib/common.sh"
 nomos2_require_linux_docker
 
 gpu_mode="${NOMOS2_GPU:-auto}"
-image_cuda="${NOMOS2_IMAGE_CUDA:-nomos2-upscaler:cuda}"
-image_rocm="${NOMOS2_IMAGE_ROCM:-nomos2-upscaler:rocm}"
+image_cuda="${NOMOS2_IMAGE_CUDA:-nomos2-upscale:cuda}"
+image_rocm="${NOMOS2_IMAGE_ROCM:-nomos2-upscale:rocm}"
 
 pick_image() {
   case "$gpu_mode" in

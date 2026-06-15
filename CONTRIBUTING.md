@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in nomos2-upscaler.
+Thanks for your interest in nomos2-upscale.
 
 ## Development setup
 

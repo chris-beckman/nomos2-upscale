@@ -1,4 +1,4 @@
-# nomos2-upscaler
+# nomos2-upscale
 
 This project is intended to provide an open source option for quality AI upscaling. It is intended for improving real-world video using accessible GPU hardware. It aims to avoid oversharpening and overprocessing.
 
@@ -26,8 +26,8 @@ nomos2-upscale /path/to/video.mp4 --resolution 4k
 **Linux Docker** (NVIDIA or AMD — auto-detected):
 
 ```bash
-docker build -f docker/Dockerfile.cuda -t nomos2-upscaler:cuda .
-docker build -f docker/Dockerfile.rocm -t nomos2-upscaler:rocm .
+docker build -f docker/Dockerfile.cuda -t nomos2-upscale:cuda .
+docker build -f docker/Dockerfile.rocm -t nomos2-upscale:rocm .
 ./scripts/docker-run.sh /path/to/in.mp4 --resolution 4k
 ```
 
@@ -83,7 +83,7 @@ Short clip and smoke notes: [samples/README.md](samples/README.md).
 
 ## License
 
-**nomos2-upscaler** source code is licensed under the [Apache License 2.0](LICENSE).
+**nomos2-upscale** source code is licensed under the [Apache License 2.0](LICENSE).
 
 Model weights (Nomos2, FBCNN), FFmpeg binaries in Docker images, and other
 third-party components are **not** covered by that license — see [NOTICE](NOTICE)

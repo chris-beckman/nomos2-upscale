@@ -9,7 +9,7 @@ from typing import Callable, Protocol
 
 import torch
 
-from nomos2_upscaler.tiling import TilingResult, upscale_with_oom_retry
+from nomos2_upscale.tiling import TilingResult, upscale_with_oom_retry
 
 
 class StageCallback(Protocol):

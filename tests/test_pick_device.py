@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from nomos2_upscaler.device import gpu_backend_label, pick_device
+from nomos2_upscale.device import gpu_backend_label, pick_device
 
 
 def test_pick_cpu() -> None:

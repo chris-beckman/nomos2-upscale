@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
-from nomos2_upscaler.config import MIN_FFMPEG_MAJOR
+from nomos2_upscale.config import MIN_FFMPEG_MAJOR
 
 
 def check_ffmpeg_version(ffmpeg_bin: str = "ffmpeg") -> None:

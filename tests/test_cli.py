@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 from typer.testing import CliRunner
 
-from nomos2_upscaler.cli import app
+from nomos2_upscale.cli import app
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ def test_options_before_input_path(
         dest.write_bytes(b"")
         return str(dest)
 
-    with patch("nomos2_upscaler.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
         r = CliRunner().invoke(
             app,
             [
@@ -69,7 +69,7 @@ def test_options_after_input_path(
         dest.write_bytes(b"")
         return str(dest)
 
-    with patch("nomos2_upscaler.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
         r = CliRunner().invoke(
             app,
             [

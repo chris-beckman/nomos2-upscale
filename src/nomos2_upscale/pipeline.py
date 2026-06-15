@@ -15,29 +15,29 @@ import numpy as np
 import torch
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 
-from nomos2_upscaler.delivery_profiles import build_ffmpeg_video_encoder_args, resolve_video_settings
-from nomos2_upscaler.detail_enhance import apply_detail_enhance
-from nomos2_upscaler.restore_detail import RestoreDetailMode, restore_detail_scale
-from nomos2_upscaler.temporal_fuse import TemporalMode, apply_temporal_fuse, resolve_temporal_mode
-from nomos2_upscaler.ffmpeg_exec import (
+from nomos2_upscale.delivery_profiles import build_ffmpeg_video_encoder_args, resolve_video_settings
+from nomos2_upscale.detail_enhance import apply_detail_enhance
+from nomos2_upscale.restore_detail import RestoreDetailMode, restore_detail_scale
+from nomos2_upscale.temporal_fuse import TemporalMode, apply_temporal_fuse, resolve_temporal_mode
+from nomos2_upscale.ffmpeg_exec import (
     check_ffmpeg_version,
     probe_libx265_available,
     probe_zscale_available,
     tail_stderr,
     write_log,
 )
-from nomos2_upscaler.compression_assess import assess_compression
-from nomos2_upscaler.ffprobe import VideoProbe, fps_as_filter_fraction, probe_video
-from nomos2_upscaler.model_loader import apply_model_dtype, load_restoration_model, load_sr_model
-from nomos2_upscaler.progress_eta import (
+from nomos2_upscale.compression_assess import assess_compression
+from nomos2_upscale.ffprobe import VideoProbe, fps_as_filter_fraction, probe_video
+from nomos2_upscale.model_loader import apply_model_dtype, load_restoration_model, load_sr_model
+from nomos2_upscale.progress_eta import (
     FramePaceColumn,
     PaceTracker,
     RollingEtaColumn,
     format_status_line,
     progress_total,
 )
-from nomos2_upscaler.device import device_accelerator, gpu_backend_label, pick_device
-from nomos2_upscaler.run_metrics import (
+from nomos2_upscale.device import device_accelerator, gpu_backend_label, pick_device
+from nomos2_upscale.run_metrics import (
     FrameMetrics,
     MetricsLogger,
     RunContext,
@@ -45,14 +45,14 @@ from nomos2_upscaler.run_metrics import (
     gpu_vram_total_mb,
     reset_gpu_peak,
 )
-from nomos2_upscaler.tiling import (
+from nomos2_upscale.tiling import (
     ResizeMode,
     downscale_max_height,
     effective_tile_pad,
     resize_to_hw,
     upscale_with_oom_retry,
 )
-from nomos2_upscaler.messages import (
+from nomos2_upscale.messages import (
     format_calibration_note,
     format_job_geometry,
     format_pace_line,
@@ -62,7 +62,7 @@ from nomos2_upscaler.messages import (
     quality_profile_hint,
     suppress_known_rocm_warnings,
 )
-from nomos2_upscaler.vram_calibrate import (
+from nomos2_upscale.vram_calibrate import (
     CalibrationResult,
     calibrate_vram,
     warmup_gpu_models,

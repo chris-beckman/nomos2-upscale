@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from nomos2_upscaler.temporal_fuse import resolve_temporal_mode
+from nomos2_upscale.temporal_fuse import resolve_temporal_mode
 
 
 def test_resolve_temporal_modes() -> None:

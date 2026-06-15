@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from nomos2_upscaler.detail_enhance import apply_detail_enhance
+from nomos2_upscale.detail_enhance import apply_detail_enhance
 
 
 def test_detail_disabled_is_identity() -> None:

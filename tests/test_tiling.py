@@ -3,7 +3,7 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 
-from nomos2_upscaler.tiling import (
+from nomos2_upscale.tiling import (
     count_tiles,
     downscale_max_height,
     effective_tile_pad,
