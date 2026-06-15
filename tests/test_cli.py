@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from nomos2_upscale.cli import app
+from tests.conftest import cli_output, make_fake_hf_hub_download
 
 
 @pytest.fixture
@@ -19,7 +20,7 @@ def dummy_weights(tmp_path: Path) -> Path:
 def test_help_lists_resolution() -> None:
     r = CliRunner().invoke(app, ["--help"])
     assert r.exit_code == 0
-    assert "resolution" in (r.stdout or "").lower()
+    assert "resolution" in cli_output(r).lower()
 
 
 def test_missing_resolution_errors(tmp_path: Path, dummy_weights: Path) -> None:
@@ -32,7 +33,7 @@ def test_missing_resolution_errors(tmp_path: Path, dummy_weights: Path) -> None:
 def test_version() -> None:
     r = CliRunner().invoke(app, ["--version"])
     assert r.exit_code == 0
-    assert "1.0.0" in (r.stdout or "")
+    assert "1.0.0" in cli_output(r)
 
 
 def test_options_before_input_path(
@@ -40,12 +41,10 @@ def test_options_before_input_path(
 ) -> None:
     """Flags before INPUT (e.g. --resolution 4k) must not hit the group parser."""
 
-    def _fake_hf(repo_id: str, filename: str) -> str:
-        dest = tmp_path / Path(filename).name.replace("/", "_")
-        dest.write_bytes(b"")
-        return str(dest)
-
-    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch(
+        "nomos2_upscale.cli_common.hf_hub_download",
+        side_effect=make_fake_hf_hub_download(tmp_path),
+    ):
         r = CliRunner().invoke(
             app,
             [
@@ -56,7 +55,7 @@ def test_options_before_input_path(
             ],
         )
     assert r.exit_code == 0
-    assert "dry run" in (r.stdout or "").lower()
+    assert "dry run" in cli_output(r).lower()
 
 
 def test_options_after_input_path(
@@ -64,12 +63,10 @@ def test_options_after_input_path(
 ) -> None:
     """Flags after INPUT must work (Typer group + subcommands)."""
 
-    def _fake_hf(repo_id: str, filename: str) -> str:
-        dest = tmp_path / Path(filename).name.replace("/", "_")
-        dest.write_bytes(b"")
-        return str(dest)
-
-    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch(
+        "nomos2_upscale.cli_common.hf_hub_download",
+        side_effect=make_fake_hf_hub_download(tmp_path),
+    ):
         r = CliRunner().invoke(
             app,
             [
@@ -80,7 +77,7 @@ def test_options_after_input_path(
             ],
         )
     assert r.exit_code == 0
-    assert "dry run" in (r.stdout or "").lower()
+    assert "dry run" in cli_output(r).lower()
     r2 = CliRunner().invoke(
         app,
         [
@@ -96,7 +93,7 @@ def test_options_after_input_path(
         ],
     )
     assert r2.exit_code == 0
-    assert "dry run" in (r2.stdout or "").lower()
+    assert "dry run" in cli_output(r2).lower()
 
 
 def test_dry_run_success(tiny_mp4: Path, dummy_weights: Path, ffmpeg_ge_5: None) -> None:
@@ -115,8 +112,7 @@ def test_dry_run_success(tiny_mp4: Path, dummy_weights: Path, ffmpeg_ge_5: None)
         ],
     )
     assert r.exit_code == 0
-    out = (r.stdout or "") + (r.stderr or "")
-    combined = out.lower()
+    combined = cli_output(r).lower()
     assert "ffmpeg" in combined
     assert "dry run" in combined
     assert "temporal: unified" in combined
@@ -140,7 +136,7 @@ def test_default_output_in_dry_run(tiny_mp4: Path, dummy_weights: Path, ffmpeg_g
         ],
     )
     assert r.exit_code == 0
-    assert "nomos2.1440p" in (r.stdout or "")
+    assert "nomos2.1440p" in cli_output(r)
 
 
 def test_explicit_output_coerced_to_mp4(
@@ -165,6 +161,6 @@ def test_explicit_output_coerced_to_mp4(
         ],
     )
     assert r.exit_code == 0
-    out = (r.stdout or "") + (r.stderr or "")
+    out = cli_output(r)
     assert "render.mp4" in out
     assert "render.mkv" not in out

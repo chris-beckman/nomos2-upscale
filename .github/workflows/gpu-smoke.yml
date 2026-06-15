@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: GPU smoke (self-hosted / labeled runners)
         run: |
           echo "Run on a runner with label nvidia-gpu when available:"

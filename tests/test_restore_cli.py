@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from nomos2_upscale.cli import app
+from tests.conftest import cli_output, make_fake_hf_hub_download
 
 
 @pytest.fixture
@@ -32,7 +33,7 @@ def test_parse_restore_off_in_dry_run(tiny_mp4: Path, dummy_weights: Path, ffmpe
         ],
     )
     assert r.exit_code == 0
-    assert "pre-restore: off" in (r.stdout or "").lower()
+    assert "pre-restore: off" in cli_output(r).lower()
 
 
 def test_dry_run_default_restore_mocked(
@@ -41,12 +42,10 @@ def test_dry_run_default_restore_mocked(
     tmp_path: Path,
     ffmpeg_ge_5: None,
 ) -> None:
-    def _fake_hf(repo_id: str, filename: str) -> str:
-        dest = tmp_path / Path(filename).name.replace("/", "_")
-        dest.write_bytes(b"")
-        return str(dest)
-
-    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch(
+        "nomos2_upscale.cli_common.hf_hub_download",
+        side_effect=make_fake_hf_hub_download(tmp_path),
+    ):
         r = CliRunner().invoke(
             app,
             [
@@ -60,8 +59,7 @@ def test_dry_run_default_restore_mocked(
             ],
         )
     assert r.exit_code == 0
-    out = (r.stdout or "").lower()
-    assert "pre-restore" in out
+    assert "pre-restore" in cli_output(r).lower()
 
 
 def test_profile_compressed_dry_run(
@@ -70,12 +68,10 @@ def test_profile_compressed_dry_run(
     tmp_path: Path,
     ffmpeg_ge_5: None,
 ) -> None:
-    def _fake_hf(repo_id: str, filename: str) -> str:
-        dest = tmp_path / Path(filename).name.replace("/", "_")
-        dest.write_bytes(b"")
-        return str(dest)
-
-    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch(
+        "nomos2_upscale.cli_common.hf_hub_download",
+        side_effect=make_fake_hf_hub_download(tmp_path),
+    ):
         r = CliRunner().invoke(
             app,
             [
@@ -91,7 +87,7 @@ def test_profile_compressed_dry_run(
             ],
         )
     assert r.exit_code == 0
-    combined = (r.stdout or "") + (r.stderr or "")
+    combined = cli_output(r)
     assert "deblock" in combined.lower() or "gradfun" in combined.lower()
 
 
@@ -101,12 +97,10 @@ def test_profile_quality_dry_run(
     tmp_path: Path,
     ffmpeg_ge_5: None,
 ) -> None:
-    def _fake_hf(repo_id: str, filename: str) -> str:
-        dest = tmp_path / Path(filename).name.replace("/", "_")
-        dest.write_bytes(b"")
-        return str(dest)
-
-    with patch("nomos2_upscale.cli_common.hf_hub_download", side_effect=_fake_hf):
+    with patch(
+        "nomos2_upscale.cli_common.hf_hub_download",
+        side_effect=make_fake_hf_hub_download(tmp_path),
+    ):
         r = CliRunner().invoke(
             app,
             [
@@ -119,6 +113,6 @@ def test_profile_quality_dry_run(
             ],
         )
     assert r.exit_code == 0
-    out = (r.stdout or "") + (r.stderr or "")
+    out = cli_output(r)
     assert "mosr" in out.lower() or "SR model" in out
     assert "-crf" in out and "18" in out

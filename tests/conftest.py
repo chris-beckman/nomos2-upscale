@@ -28,6 +28,22 @@ def ffmpeg_ge_5(ffmpeg_bin: str | None) -> None:
         pytest.skip("ffmpeg 5+ required for nomos2-upscale CLI tests")
 
 
+def cli_output(result: object) -> str:
+    stdout = getattr(result, "stdout", None) or ""
+    stderr = getattr(result, "stderr", None) or ""
+    return stdout + stderr
+
+
+def make_fake_hf_hub_download(tmp_path: Path):
+    def _fake_hf(repo_id: str, filename: str, **kwargs: object) -> str:
+        del repo_id, kwargs
+        dest = tmp_path / Path(filename).name.replace("/", "_")
+        dest.write_bytes(b"")
+        return str(dest)
+
+    return _fake_hf
+
+
 @pytest.fixture
 def tiny_mp4(tmp_path: Path, ffmpeg_bin: str | None) -> Path:
     if ffmpeg_bin is None:
