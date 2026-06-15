@@ -2,7 +2,7 @@
 # See https://rocm.docs.amd.com/
 FROM rocm/dev-ubuntu-22.04:6.2
 
-# Jammy's apt ffmpeg is 4.4.x; nomos2-upscaler requires ffmpeg 5+. Static build in /usr/local/bin wins on PATH.
+# Jammy apt ffmpeg is 4.4; static build in /usr/local/bin (ffmpeg 5+).
 ARG FFMPEG_STATIC_URL=https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
 
 RUN apt-get update \
@@ -20,7 +20,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY pyproject.toml README.md /app/
+COPY pyproject.toml README.md LICENSE NOTICE /app/
 COPY src /app/src
 
 RUN pip3 install --no-cache-dir --upgrade pip \

@@ -1,0 +1,33 @@
+services:
+  upscale-rocm:
+    profiles: [rocm]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.rocm
+    image: nomos2-upscaler:rocm
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - video
+      - render
+    ipc: host
+    volumes:
+      - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
+
+  upscale-cuda:
+    profiles: [cuda]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.cuda
+    image: nomos2-upscaler:cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    ipc: host
+    volumes:
+      - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface

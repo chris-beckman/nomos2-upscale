@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Profile GPU configs on a short clip; writes JSONL metrics and prints a comparison table.
+# Benchmark preset matrix on a short clip; writes JSONL metrics.
 # Usage: ./scripts/calibrate-gpu.sh /abs/path/video.mp4 [--resolution 4k]
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+
 VIDEO="${1:-$ROOT/samples/sample_short.mp4}"
 shift || true
 
@@ -12,13 +16,15 @@ if [[ ! -f "$VIDEO" ]]; then
   exit 2
 fi
 
-VIDEO_ABS="$(readlink -f "$VIDEO")"
+VIDEO_ABS="$(nomos2_abspath "$VIDEO")"
 OUT_DIR="${TMPDIR:-/tmp}/nomos2-calibrate-$$"
 mkdir -p "$OUT_DIR"
 
-RUN=( "$ROOT/scripts/docker-upscale.sh" )
+RUN=( "$ROOT/scripts/docker-run.sh" )
+DEVICE="cuda"
 if [[ -x "$ROOT/.venv/bin/nomos2-upscale" ]]; then
   RUN=( "$ROOT/.venv/bin/nomos2-upscale" )
+  DEVICE="auto"
 fi
 
 benchmark() {
@@ -27,8 +33,8 @@ benchmark() {
   local log="$OUT_DIR/${name}.metrics.jsonl"
   local out="$OUT_DIR/${name}.mp4"
   echo "== $name"
-  "${RUN[@]}" "$VIDEO_ABS" --resolution 4k -o "$out" --device cuda \
-    --benchmark-frames 20 --metrics-log "$log" --metrics-every 1 "$@" || true
+  "${RUN[@]}" expert "$VIDEO_ABS" --resolution 4k -o "$out" --device "$DEVICE" \
+    --benchmark-frames 20 --metrics "$log" --metrics-every 1 "$@" || true
   if [[ -f "$log" ]]; then
     python3 - "$log" "$name" <<'PY'
 import json, sys
@@ -61,6 +67,7 @@ PY
 
 echo "Calibration output dir: $OUT_DIR"
 echo "Video: $VIDEO_ABS"
+echo "Runner: ${RUN[0]} (--device $DEVICE)"
 echo
 
 benchmark "mosr_default" --preset mosr

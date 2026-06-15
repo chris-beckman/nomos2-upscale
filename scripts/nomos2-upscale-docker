@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Convenience entrypoint: run nomos2-upscale in Docker (NVIDIA or AMD).
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$SCRIPT_DIR/docker-run.sh" "$@"

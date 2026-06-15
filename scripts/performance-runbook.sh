@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Plan runbook: probe/dry-run geometry, A/B command templates, tile-tuning hints.
+# Runbook: probe geometry, A/B templates, tile hints.
 # Usage from repo root: ./scripts/performance-runbook.sh gpu-sanity [video.mp4]
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+
 FFPROBE="${FFPROBE:-ffprobe}"
-IMAGE="${NOMOS2_IMAGE:-nomos2-upscaler:rocm}"
 
 cmd="${1:-}"
 VIDEO="${2:-$ROOT/samples/sample_short.mp4}"
-VIDEO_ABS="$(readlink -f "$VIDEO")"
+VIDEO_ABS="$(nomos2_abspath "$VIDEO")"
 
 case "$cmd" in
   gpu-sanity)
@@ -18,41 +21,66 @@ case "$cmd" in
       -show_entries "stream=width,height,avg_frame_rate" \
       -show_entries "format=duration" -of json "$VIDEO_ABS"
     echo
-    echo "== Progress total hint: est_frames = int(duration * fps_num / fps_den) (see ffprobe.py)"
+    echo "== Dry-run geometry"
+    if nomos2_is_macos; then
+      echo "    nomos2-upscale --dry-run \"$VIDEO_ABS\" --resolution 4k"
+    else
+      echo "    NOMOS2_GPU=auto $ROOT/scripts/docker-run.sh --dry-run \"$VIDEO_ABS\" --resolution 4k"
+    fi
     echo
-    echo "== Dry-run geometry (needs FFmpeg >= 5; use docker image or static FFmpeg)"
-    echo "    NOMOS2_IMAGE=$IMAGE \\"
-    echo "      $ROOT/scripts/docker-upscale.sh --dry-run \"$VIDEO_ABS\" --resolution 4k"
-    echo
-    echo "== On the GPU host, while a real upscale runs, watch utilization:"
-    echo "    watch -n1 rocm-smi"
-    echo "    # or: nvidia-smi -l 1"
+    echo "== While a real upscale runs:"
+    if nomos2_is_macos; then
+      echo "    Activity Monitor → GPU History"
+    else
+      echo "    watch -n1 rocm-smi   # AMD"
+      echo "    nvidia-smi -l 1      # NVIDIA"
+    fi
     ;;
   ab-timing)
-    echo "== A/B templates (defaults: mosr + fbcnn, auto tile, bf16 on GPU when supported)"
-    echo "    A — defaults (MoSR + FBCNN + metrics):"
-    echo "    NOMOS2_IMAGE=$IMAGE $ROOT/scripts/docker-upscale.sh -o /tmp/nomos2_a.mp4 \\"
-    echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --metrics --benchmark-frames 20"
-    echo
-    echo "    B — force fp32 (slower, max numerical safety):"
-    echo "    NOMOS2_IMAGE=$IMAGE $ROOT/scripts/docker-upscale.sh -o /tmp/nomos2_b.mp4 \\"
-    echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --fp32 --benchmark-frames 10"
-    echo
-    echo "    C — quality12h profile (DAT + FBCNN):"
-    echo "    NOMOS2_IMAGE=$IMAGE $ROOT/scripts/docker-upscale.sh -o /tmp/nomos2_c.mp4 \\"
-    echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --profile quality12h --metrics --benchmark-frames 20"
-    echo
-    echo "    D — VRAM probe only:"
-    echo "    NOMOS2_IMAGE=$IMAGE $ROOT/scripts/docker-upscale.sh \\"
-    echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --calibrate-only"
-    echo
-    echo "    Full matrix: ./scripts/calibrate-gpu.sh \"$VIDEO_ABS\""
+    echo "== A/B templates"
+    if nomos2_is_macos; then
+      echo "    A — defaults + metrics:"
+      echo "    nomos2-upscale -o \"\${TMPDIR:-/tmp}/nomos2_a.mp4\" \\"
+      echo "      \"$VIDEO_ABS\" --resolution 4k --device auto --metrics"
+      echo
+      echo "    B — fp32 (expert):"
+      echo "    nomos2-upscale expert -o \"\${TMPDIR:-/tmp}/nomos2_b.mp4\" \\"
+      echo "      \"$VIDEO_ABS\" --resolution 4k --device mps --dtype fp32 --benchmark-frames 10"
+      echo
+      echo "    C — quality profile (MoSR+FBCNN, archival encode):"
+      echo "    nomos2-upscale -o \"\${TMPDIR:-/tmp}/nomos2_c.mp4\" \\"
+      echo "      \"$VIDEO_ABS\" --resolution 4k --device auto --profile quality --metrics"
+      echo
+      echo "    D — tile tuning (no VRAM probe on MPS):"
+      echo "    nomos2-upscale expert \"$VIDEO_ABS\" --resolution 4k --device mps --tile-size 512 --dry-run"
+      echo
+      echo "    Matrix: ./scripts/calibrate-gpu.sh \"$VIDEO_ABS\""
+    else
+      echo "    A — defaults + metrics:"
+      echo "    $ROOT/scripts/docker-run.sh -o /tmp/nomos2_a.mp4 \\"
+      echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --metrics"
+      echo
+      echo "    B — fp32 (expert):"
+      echo "    $ROOT/scripts/docker-run.sh expert -o /tmp/nomos2_b.mp4 \\"
+      echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --dtype fp32 --benchmark-frames 10"
+      echo
+      echo "    C — quality profile (MoSR+FBCNN, archival encode):"
+      echo "    $ROOT/scripts/docker-run.sh -o /tmp/nomos2_c.mp4 \\"
+      echo "      \"$VIDEO_ABS\" --resolution 4k --device cuda --profile quality --metrics"
+      echo
+      echo "    D — VRAM probe:"
+      echo "    $ROOT/scripts/docker-run.sh calibrate \"$VIDEO_ABS\" --resolution 4k --device cuda"
+      echo
+      echo "    Matrix: ./scripts/calibrate-gpu.sh \"$VIDEO_ABS\""
+    fi
     ;;
   tile-hints)
-    echo "== Tile tuning (1080p+ sources, multi-tile path)"
-    echo "  1. Compare dry-run -video_size on decode vs encode (4× HR size)."
-    echo "  2. Raise --tile-size until OOM, then back off one successful step."
-    echo "  3. Optionally lower --tile-pad slightly; check stills for seams."
+    echo "== Tile tuning"
+    if nomos2_is_macos; then
+      echo "  MPS has no VRAM probe — set expert --tile-size if you OOM (try 512 or 768)."
+    else
+      echo "  Use nomos2-upscale calibrate … or expert --tile-size after VRAM probe."
+    fi
     ;;
   *)
     echo "usage: $0 {gpu-sanity|ab-timing|tile-hints} [path/to/video.mp4]" >&2
